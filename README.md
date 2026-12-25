@@ -61,7 +61,8 @@ docker compose exec schema-registry kafka-avro-console-consumer \
 ```
 
 `docker compose --profile observability up -d` adds Prometheus, alert rules and a Grafana dashboard on
-<http://localhost:3000>. If a port is taken, set another one in `.env`.
+<http://localhost:3000>. There is no Alertmanager, so nobody is notified of an alert. If a port is taken, set
+another one in `.env`.
 
 ## Tests
 
@@ -82,7 +83,7 @@ On one laptop with 8 GB of RAM that ran everything at once, on 23 December 2026.
 
 | Question | Answer |
 |---|---|
-| Totals after 10 kills of the service, under load | Equal to SQL. No change lost or repeated |
+| Totals after 10 kills of the service | Equal to SQL. No change lost or repeated. Not proven that the last kill was under load |
 | Totals after 3 kills of the connector | Equal to SQL. 22,281 duplicates came in, none went out |
 | Latency from commit to consumer, at 290 changes per second | p50 444 ms, p95 729 ms, p99 1.2 s |
 | Highest steady rate seen | About 1,100 changes per second |
@@ -90,7 +91,8 @@ On one laptop with 8 GB of RAM that ran everything at once, on 23 December 2026.
 | Pause when one of three brokers dies | 10 to 18 seconds, then it continues without the broker |
 
 All but the last row were measured before the transaction timeout was raised from 10 to 30 seconds. Repeating them
-is still open.
+is still open. A repeat of drill 4 gave up waiting for the dead letter on the overloaded laptop, cause unknown.
+The integration tests did pass after that change, 7 of 7, in GitHub CI on 25 December 2026 (UTC).
 
 ## A three-minute demo
 

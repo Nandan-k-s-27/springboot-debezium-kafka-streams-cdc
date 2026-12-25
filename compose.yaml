@@ -38,6 +38,9 @@ x-broker-env: &broker-env
   KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
   KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
   KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+  # 30 days instead of 7. A service that was down for longer than this forgets its position and would
+  # read the input topics from the start, on top of the state it already has.
+  KAFKA_OFFSETS_RETENTION_MINUTES: 43200
 
 services:
   postgres:

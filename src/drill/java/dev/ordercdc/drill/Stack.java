@@ -93,6 +93,11 @@ final class Stack {
             "shop"));
   }
 
+  /** The pgbench process starts some time before its connections, so ask Postgres for those. */
+  boolean loadIsRunning() {
+    return isTrue("SELECT count(*) > 0 FROM pg_stat_activity WHERE application_name = 'pgbench'");
+  }
+
   boolean appIsReady() {
     String port = env.getOrDefault("APP_PORT", "8080");
     try {
@@ -104,9 +109,13 @@ final class Stack {
 
   /** Postgres knows best: the slot is active while Debezium reads from it. */
   boolean connectorIsStreaming() {
+    return isTrue("SELECT bool_or(active) FROM pg_replication_slots");
+  }
+
+  private boolean isTrue(String query) {
     try (Connection database = database();
         var statement = database.createStatement();
-        var row = statement.executeQuery("SELECT bool_or(active) FROM pg_replication_slots")) {
+        var row = statement.executeQuery(query)) {
       return row.next() && row.getBoolean(1);
     } catch (SQLException e) {
       return false;

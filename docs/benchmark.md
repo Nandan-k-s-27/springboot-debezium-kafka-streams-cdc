@@ -39,7 +39,7 @@ second.
 
 | # | Drill | Result | Measured |
 |---|---|---|---|
-| 1 (a) | `kill -9` the service 10 times | pass | 65,175 changes, none lost or repeated. From kill to ready again: median 23.6 s, worst 33.4 s |
+| 1 (a) | `kill -9` the service 10 times, see the limits below | pass | 65,175 changes, none lost or repeated. From kill to ready again: median 23.6 s, worst 33.4 s |
 | 2 (a) | `kill -9` the connector 3 times | pass | **22,281 duplicates on the input, none on the output** |
 | 3 | `kill -9` one of three brokers for 60 s | pass | Publishing resumed without the broker. Longest pause 9.5 s with the old 10 s timeout and 17.9 s with the new 30 s one |
 | 4 (a) | Send bytes that are not Avro | pass | One dead letter, processing continued |
@@ -60,9 +60,18 @@ Limits of this evidence:
 - The latencies, and the drill results marked with (a), were measured before that change. A repeat of drill 1
   with the new timeout did not finish, because the laptop ran out of memory and Java alone needed two to four
   minutes to start. It is still to be done.
-- The integration tests also last ran before that change. They passed, 7 of 7.
+- After that change, drill 4 gave up waiting for the dead letter on the overloaded laptop. The cause was not
+  established, so it has to be repeated as well.
+- The integration tests ran after that change in GitHub CI, on 25 December 2026 (UTC), and passed, 7 of 7.
+- **It is not proven that all 10 kills of drill 1 happened under load.** When the service was ready again after
+  the last kill, the load had already finished.
+- All results come from the first version of the drills. Since then, drill 1 asks Postgres right after each kill
+  and reports how many kills hit a running load. Every drill now fails when no change arrived, when `pgbench`
+  fails or when an unexpected dead letter appears.
+- Drill 5 was measured before the connector was set to ignore the messages that fill the log.
 - Drills 1 and 2 passed once each with 10 and 3 kills. They were not repeated ten times in a row.
 - Drill 5 fills the log with artificial messages instead of waiting an hour.
-- Recovery time is mostly the start of the JVM on a busy laptop.
+- Recovery time was mostly the start of the JVM on a busy laptop, with little state. It grows with the state,
+  because after a kill the service reads all of it again from Kafka.
 - Three brokers are too much for 8 GB of RAM. In some runs they lost their controller although nothing had been
   killed. Those runs are not counted, and drill 3 now checks that the service publishes steadily before the kill.
