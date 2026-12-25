@@ -1,6 +1,7 @@
 package dev.ordercdc;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import dev.ordercdc.avro.EnrichedOrder;
@@ -9,6 +10,7 @@ import dev.ordercdc.drill.Totals;
 import dev.ordercdc.serde.AvroSerdes;
 import dev.ordercdc.topology.Topics;
 import dev.ordercdc.topology.TopologySerdes;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -18,9 +20,12 @@ import java.sql.Statement;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.apache.kafka.common.serialization.StringSerializer;
@@ -124,6 +129,10 @@ class OrderCdcIntegrationTest {
 
     awaitChanges(order, 2);
     awaitTotalsEqualSource();
+    // The insert and the delete. Without a dead letter only the offset shows that both were read
+    awaitProcessed(awaitCustomerRecords(customer, 2).getLast());
+    // A later transaction of the service. Once it is visible, so is a dead letter from before it
+    awaitChanges(insertPaidOrder(insertCustomer("RETAIL"), "1.00"), 1);
     assertThat(reader.readAll(Pipeline.DLQ, new ByteArrayDeserializer()))
         .noneMatch(letter -> letter.key() != null && letter.key().equals(Long.toString(customer)));
   }
@@ -176,7 +185,47 @@ class OrderCdcIntegrationTest {
   }
 
   @Test
-  void restartDuringWritesLosesAndRepeatsNothing() throws Exception {
+  void newCustomerColumnsAndPersonalDataStayOutOfKafka() throws SQLException {
+    execute("ALTER TABLE shop.customers ADD COLUMN phone text");
+    long customer =
+        queryForId(
+            "INSERT INTO shop.customers (full_name, email, phone, segment, country)"
+                + " VALUES ('marker-name', 'marker-email', 'marker-phone', 'RETAIL', 'IN')"
+                + " RETURNING id");
+
+    awaitCustomerRecords(customer, 1);
+
+    // Avro stores text as plain bytes, so the raw records show every column that got through
+    assertThat(reader.readAll(Topics.CUSTOMERS, new ByteArrayDeserializer()))
+        .extracting(record -> new String(record.value(), StandardCharsets.ISO_8859_1))
+        .noneMatch(value -> value.contains("marker-"));
+  }
+
+  @Test
+  void logicalMessageInTheLogDoesNotStopTheStream() throws SQLException {
+    long customer = insertCustomer("RETAIL");
+    // Once a change has arrived, the slot exists, so the connector must read what follows
+    awaitChanges(insertPaidOrder(customer, "4.00"), 1);
+
+    execute("SELECT pg_logical_emit_message(false, 'x', 'y')");
+    long order = insertPaidOrder(customer, "4.00");
+
+    awaitChanges(order, 1);
+  }
+
+  @Test
+  void infiniteCreationTimeIsRejected() throws SQLException {
+    long customer = insertCustomer("RETAIL");
+    String insert =
+        "INSERT INTO shop.orders (customer_id, amount, created_at) VALUES (%d, 1.00, 'infinity')";
+
+    assertThatThrownBy(() -> execute(insert, customer))
+        .isInstanceOf(SQLException.class)
+        .hasMessageContaining("orders_created_at_check");
+  }
+
+  @Test
+  void changesWrittenBeforeAndDuringAStopArriveExactlyOnce() throws Exception {
     long customer = insertCustomer("PREMIUM");
     int before = 40;
     int whileDown = 40;
@@ -205,6 +254,34 @@ class OrderCdcIntegrationTest {
         .until(
             () -> enrichedOrders().stream().filter(change -> change.getOrderId() == order).toList(),
             changes -> changes.size() >= count);
+  }
+
+  private List<ConsumerRecord<String, byte[]>> awaitCustomerRecords(long customer, int count) {
+    return await()
+        .atMost(TIMEOUT)
+        .until(() -> customerRecords(customer), records -> records.size() >= count);
+  }
+
+  private List<ConsumerRecord<String, byte[]>> customerRecords(long customer) {
+    return reader.readAll(Topics.CUSTOMERS, new ByteArrayDeserializer()).stream()
+        .filter(record -> record.key().equals(Long.toString(customer)))
+        .toList();
+  }
+
+  /** Waits until the service has committed an offset behind this record. */
+  private static void awaitProcessed(ConsumerRecord<?, ?> record) {
+    TopicPartition partition = new TopicPartition(record.topic(), record.partition());
+    try (Admin admin =
+        Admin.create(Map.of("bootstrap.servers", Pipeline.KAFKA.getBootstrapServers()))) {
+      await().atMost(TIMEOUT).until(() -> committedOffset(admin, partition) > record.offset());
+    }
+  }
+
+  private static long committedOffset(Admin admin, TopicPartition partition) throws Exception {
+    Map<TopicPartition, OffsetAndMetadata> offsets =
+        admin.listConsumerGroupOffsets("order-cdc").partitionsToOffsetAndMetadata().get();
+    OffsetAndMetadata committed = offsets.get(partition);
+    return committed == null ? -1 : committed.offset();
   }
 
   private void awaitTotalsEqualSource() {
