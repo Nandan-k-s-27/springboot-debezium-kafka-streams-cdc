@@ -6,7 +6,9 @@ import org.apache.avro.generic.GenericData
 
 buildscript {
     repositories { mavenCentral() }
-    dependencies { classpath 'org.apache.avro:avro-compiler:1.12.2' }
+    // The version of the avro library, from gradle/libs.versions.toml
+    def avro = project.extensions.getByType(VersionCatalogsExtension).named('libs').findVersion('avro').get()
+    dependencies { classpath "org.apache.avro:avro-compiler:$avro" }
 }
 
 @CacheableTask

@@ -59,7 +59,7 @@ public final class DrillRunner {
   }
 
   private void drill(String number) throws Exception {
-    waitFor("the service to be ready", PATIENCE, stack::appIsReady);
+    waitFor("the service to be ready", stack::appIsReady);
     enrichedBefore = enrichedCount();
     deadLettersBefore = deadLetters();
     switch (number) {
@@ -85,7 +85,7 @@ public final class DrillRunner {
     for (int i = 1; i <= kills; i++) {
       boolean whileStarting = i % 3 == 0;
       if (!whileStarting) {
-        waitFor("the service to be ready", PATIENCE, stack::appIsReady);
+        waitFor("the service to be ready", stack::appIsReady);
         if (restarted > 0) {
           recoveries.add(System.nanoTime() - restarted);
         }
@@ -103,7 +103,7 @@ public final class DrillRunner {
       }
       stack.start("app");
     }
-    waitFor("the service to be ready", PATIENCE, stack::appIsReady);
+    waitFor("the service to be ready", stack::appIsReady);
     recoveries.add(System.nanoTime() - restarted);
     finish(load);
     boolean exact = settledExactly(0);
@@ -124,14 +124,14 @@ public final class DrillRunner {
     long duplicatesBefore = outcome.events().duplicatesIn();
     Process load = load(Duration.ofSeconds(120));
     for (int i = 0; i < 3; i++) {
-      waitFor("the connector to stream", PATIENCE, stack::connectorIsStreaming);
+      waitFor("the connector to stream", stack::connectorIsStreaming);
       // Offsets are saved every 10 s, so some sent changes are not yet marked as sent
       pause(4000, 9000);
       stack.kill("connect");
       stack.start("connect");
     }
     finish(load);
-    waitFor("the connector to stream", PATIENCE, stack::connectorIsStreaming);
+    waitFor("the connector to stream", stack::connectorIsStreaming);
     boolean exact = settledExactly(0);
     long resent = outcome.events().duplicatesIn() - duplicatesBefore;
     report("2 kill the connector 3 times", exact && resent > 0, resent + " changes sent again");
@@ -195,7 +195,7 @@ public final class DrillRunner {
       producer.send(new ProducerRecord<>(Topics.ORDERS, "bad", "not avro".getBytes())).get();
     }
     finish(load(Duration.ofSeconds(5)));
-    waitFor("the dead letter", PATIENCE, () -> deadLetters() > deadLettersBefore);
+    waitFor("the dead letter", () -> deadLetters() > deadLettersBefore);
     boolean exact = settledExactly(1);
     long added = deadLetters() - deadLettersBefore;
     report("4 send bytes that are not Avro", exact, "dead letters: " + added);
@@ -217,7 +217,7 @@ public final class DrillRunner {
             "SELECT count(pg_logical_emit_message(false, 'drill', repeat('x', 1000000)))"
                 + " FROM generate_series(1, 50)");
       }
-      waitFor("the alert", PATIENCE, () -> stack.alertIsFiring("ReplicationSlotNearLimit"));
+      waitFor("the alert", () -> stack.alertIsFiring("ReplicationSlotNearLimit"));
       try (var row =
           statement.executeQuery(
               "SELECT wal_status, pg_size_pretty(safe_wal_size) FROM pg_replication_slots")) {
@@ -248,7 +248,7 @@ public final class DrillRunner {
         "-delete");
     long started = System.nanoTime();
     stack.compose("up", "--detach", "--no-deps", "app");
-    waitFor("the service to be ready", PATIENCE, stack::appIsReady);
+    waitFor("the service to be ready", stack::appIsReady);
     long restoreMs = (System.nanoTime() - started) / 1_000_000;
     finish(load(Duration.ofSeconds(5)));
     report(
@@ -258,7 +258,7 @@ public final class DrillRunner {
   }
 
   private void bench(int changesPerSecond, Duration duration) throws Exception {
-    waitFor("the service to be ready", PATIENCE, stack::appIsReady);
+    waitFor("the service to be ready", stack::appIsReady);
     var values =
         AvroSerdes.create(Map.of("schema.registry.url", stack.registry()))
             .enrichedOrder()
@@ -303,7 +303,7 @@ public final class DrillRunner {
   /** A load that has reached the database, or that has failed, which {@link #finish} reports. */
   private Process runningLoad(Duration duration) throws InterruptedException {
     Process load = load(duration);
-    waitFor("the load to start", PATIENCE, () -> stack.loadIsRunning() || !load.isAlive());
+    waitFor("the load to start", () -> stack.loadIsRunning() || !load.isAlive());
     return load;
   }
 
@@ -334,7 +334,7 @@ public final class DrillRunner {
   }
 
   private long deadLetters() {
-    return reader.readAll("order-cdc.dlq", new ByteArrayDeserializer()).size();
+    return reader.readAll(Topics.DEAD_LETTERS, new ByteArrayDeserializer()).size();
   }
 
   private void report(String drill, boolean passed, String detail) {
@@ -345,12 +345,11 @@ public final class DrillRunner {
   }
 
   private static void pause(int minMs, int maxMs) throws InterruptedException {
-    Thread.sleep(minMs == maxMs ? minMs : ThreadLocalRandom.current().nextInt(minMs, maxMs));
+    Thread.sleep(ThreadLocalRandom.current().nextInt(minMs, maxMs));
   }
 
-  private static void waitFor(String what, Duration timeout, BooleanSupplier condition)
-      throws InterruptedException {
-    long deadline = System.nanoTime() + timeout.toNanos();
+  private static void waitFor(String what, BooleanSupplier condition) throws InterruptedException {
+    long deadline = System.nanoTime() + PATIENCE.toNanos();
     while (!condition.getAsBoolean()) {
       if (System.nanoTime() > deadline) {
         throw new IllegalStateException("gave up waiting for " + what);

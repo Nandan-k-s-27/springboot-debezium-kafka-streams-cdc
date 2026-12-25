@@ -133,7 +133,7 @@ class OrderCdcIntegrationTest {
     awaitProcessed(awaitCustomerRecords(customer, 2).getLast());
     // A later transaction of the service. Once it is visible, so is a dead letter from before it
     awaitChanges(insertPaidOrder(insertCustomer("RETAIL"), "1.00"), 1);
-    assertThat(reader.readAll(Pipeline.DLQ, new ByteArrayDeserializer()))
+    assertThat(reader.readAll(Topics.DEAD_LETTERS, new ByteArrayDeserializer()))
         .noneMatch(letter -> letter.key() != null && letter.key().equals(Long.toString(customer)));
   }
 
@@ -167,7 +167,7 @@ class OrderCdcIntegrationTest {
     await()
         .atMost(TIMEOUT)
         .untilAsserted(() ->
-            assertThat(reader.readAll(Pipeline.DLQ, new ByteArrayDeserializer()))
+            assertThat(reader.readAll(Topics.DEAD_LETTERS, new ByteArrayDeserializer()))
                 .filteredOn(letter -> "bad-record".equals(letter.key()))
                 .singleElement()
                 .satisfies(letter -> assertThat(letter.value()).isEqualTo("not avro".getBytes())));

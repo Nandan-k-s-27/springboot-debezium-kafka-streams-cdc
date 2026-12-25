@@ -40,7 +40,6 @@ class OrderEnrichmentTopologyTest {
   private static final String REGISTRY_SCOPE = "topology-test";
   private static final Map<String, String> REGISTRY =
       Map.of("schema.registry.url", "mock://" + REGISTRY_SCOPE);
-  private static final String DLQ = "order-cdc.dlq";
 
   /** Start of a 5-minute window. */
   private static final Instant TEN = Instant.parse("2026-01-01T10:00:00Z");
@@ -71,7 +70,7 @@ class OrderEnrichmentTopologyTest {
     config.put(StreamsConfig.ENSURE_EXPLICIT_INTERNAL_RESOURCE_NAMING_CONFIG, true);
     config.put(
         StreamsConfig.ROCKSDB_CONFIG_SETTER_CLASS_CONFIG, BoundedRocksDbConfig.class.getName());
-    config.put(StreamsConfig.ERRORS_DEAD_LETTER_QUEUE_TOPIC_NAME_CONFIG, DLQ);
+    config.put(StreamsConfig.ERRORS_DEAD_LETTER_QUEUE_TOPIC_NAME_CONFIG, Topics.DEAD_LETTERS);
     config.put(
         StreamsConfig.DESERIALIZATION_EXCEPTION_HANDLER_CLASS_CONFIG, BadRecordHandler.class);
 
@@ -93,7 +92,8 @@ class OrderEnrichmentTopologyTest {
     enriched = output(Topics.ENRICHED_ORDERS, serdes.enrichedOrder().deserializer());
     totals = output(Topics.SEGMENT_TOTALS, serdes.segmentTotal().deserializer());
     deadLetters =
-        driver.createOutputTopic(DLQ, new ByteArrayDeserializer(), new ByteArrayDeserializer());
+        driver.createOutputTopic(
+            Topics.DEAD_LETTERS, new ByteArrayDeserializer(), new ByteArrayDeserializer());
   }
 
   @AfterEach

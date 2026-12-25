@@ -2,6 +2,7 @@ package dev.ordercdc.config;
 
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
+import java.util.function.IntConsumer;
 import org.apache.kafka.streams.KafkaStreams.State;
 import org.apache.kafka.streams.errors.StreamsUncaughtExceptionHandler.StreamThreadExceptionResponse;
 import org.slf4j.Logger;
@@ -26,6 +27,11 @@ class StreamsLifecycleConfiguration {
    */
   @Bean
   StreamsBuilderFactoryBeanConfigurer exitOnFailure(ConfigurableApplicationContext application) {
+    return stopOnFailure(application, System::exit);
+  }
+
+  static StreamsBuilderFactoryBeanConfigurer stopOnFailure(
+      ConfigurableApplicationContext application, IntConsumer exit) {
     return factory -> {
       factory.setStreamsUncaughtExceptionHandler(error -> {
         log.error("Stream thread failed, shutting down", error);
@@ -37,7 +43,7 @@ class StreamsLifecycleConfiguration {
           // On its own thread, because closing the context waits for this one
           Thread.ofPlatform()
               .name("exit-on-failure")
-              .start(() -> System.exit(SpringApplication.exit(application, () -> 1)));
+              .start(() -> exit.accept(SpringApplication.exit(application, () -> 1)));
         }
       });
     };
