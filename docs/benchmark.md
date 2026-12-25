@@ -73,6 +73,8 @@ Totals equal to SQL and no change missing or repeated, in all of them.
 The same run rehearsed [`scripts/rebuild.sh`](../scripts/rebuild.sh) after the slot was dropped and orders were
 deleted unseen. The totals were equal to SQL again.
 
+A [second run](https://github.com/Nandan-k-s-27/springboot-debezium-kafka-streams-cdc/actions/runs/51845247625) passed as well, and rebuilt twice in a row. Its longest pause in drill 3 was 19.4 s.
+
 Limits of this evidence:
 
 - The latencies and rates, and the laptop's drill results marked with (a), were measured before that change. The
@@ -87,7 +89,8 @@ Limits of this evidence:
   fails or when an unexpected dead letter appears.
 - Drill 5 does not test that the connector ignores logical messages. After a restart Debezium skips them anyway
   while it looks for its position. An integration test covers that setting.
-- Drills 1 and 2 passed once on each machine, with 10 and 3 kills. They were not repeated ten times in a row.
+- Drills 1 and 2, with 10 and 3 kills, passed once on the laptop and twice on GitHub's machines. They were not
+  repeated ten times in a row.
 - Drill 5 fills the log with artificial messages instead of waiting an hour.
 - Recovery time was mostly the start of the JVM on a busy laptop, with little state. It grows with the state,
   because after a kill the service reads all of it again from Kafka.
