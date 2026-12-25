@@ -184,6 +184,13 @@ Then apply the connector's settings: `docker compose run --rm -T --no-deps regis
 - **Do not set `snapshot.locking.mode` to `shared`.** `LOCK TABLE` needs more rights than the `debezium` user has:
   it may read only some columns of `shop.customers`.
 
+## Updating an existing stack
+
+A stack with data from before 26 December 2026 needs one [rebuild](#rebuild-from-a-new-snapshot) with the new
+version of the service. Since then, the join of orders and customers compares event ids instead of whole records.
+Without the rebuild, existing orders do not follow a customer that changes its segment. A demo stack can be
+emptied instead: `docker compose down -v`.
+
 ## Changing the topology
 
 `topologyIsUnchanged` fails when the topology changes. Decide before accepting the new description:
@@ -191,8 +198,7 @@ Then apply the connector's settings: `docker compose run --rm -T --no-deps regis
 | Change | What to do |
 |---|---|
 | Stateless step added or removed, names of stores and repartition topics unchanged | Deploy. State is kept |
-| Any edit of `OrderChange.avsc`, even of its doc text | [Rebuild](#rebuild-from-a-new-snapshot), although CI reports it as compatible. The join of orders and customers compares hashes that contain the schema id. With a new id they no longer match, and existing orders stop following segment changes |
-| Compatible change of another schema in `src/main/avro` | Deploy. CI checks compatibility |
+| Compatible change of a schema in `src/main/avro` | Deploy. CI checks compatibility |
 | Store or repartition topic renamed or added, window size or dedupe retention changed | The new store starts empty. [Rebuild](#rebuild-from-a-new-snapshot), or run the new version beside the old one under a new `application-id` and output topics |
 
 Then update the file: `./gradlew test -PupdateTopology=true`.
