@@ -1,0 +1,71 @@
+# Delivery guarantees
+
+## Step by step
+
+| Step | Guarantee | How |
+|---|---|---|
+| Postgres to Kafka | At least once | Debezium resumes from its last saved log position and may send changes again |
+| Kafka to Kafka, inside the service | Exactly once | Input offsets, state changes and output commit in one Kafka transaction |
+| Kafka to a consumer's own system | Not covered | The consumer must be idempotent. See below |
+
+Kafka Connect can also run source connectors with exactly-once support. Debezium says the correctness of
+that path has not been fully studied, so this service removes duplicates itself.
+
+## How duplicates are recognised
+
+Every change gets the id `shop.orders:<primary key>:<log position>`. A resent change has the same position in
+the Postgres log, so it has the same id. Ids are kept in a state store for 24 hours.
+
+Those 24 hours are measured in **commit time in Postgres**, not in wall-clock time. After an outage of three
+days Debezium resends the last changes before the outage, and they lie seconds before the newest change this
+service has seen. The window therefore has to exceed how far Debezium can rewind (normally one offset flush,
+10 seconds), not how long an outage lasts.
+
+A new snapshot is different. It reads every row again under a new log position, so `orders.enriched` gets one
+`SNAPSHOT` record per existing order. The totals do not change, because they are computed from the latest
+state of each order.
+
+## What a consumer must do
+
+1. **Set `isolation.level=read_committed`.** The default also returns records of aborted transactions, and the
+   guarantee is lost at the last step.
+2. **Write idempotently.**
+
+| Topic | Key | How to store it |
+|---|---|---|
+| `orders.enriched` | Order id | To keep every change, insert and ignore a repeated `eventId`. To keep the latest state, upsert by order id and ignore a lower `sourceLsn` |
+| `orders.segment-totals-5m` | `segment@windowStart` | Upsert by key and ignore a lower `revision` |
+
+A `DELETE` on `orders.enriched` carries the last values of the row.
+
+Changes of one order arrive in order. The one exception is an order that moves to another customer: its
+changes then pass through different partitions, and only `sourceLsn` gives the right order.
+
+## What the totals mean
+
+A total counts orders that exist now with status `PAID`, `SHIPPED` or `DELIVERED`, in the 5-minute window of
+their `paid_at`, under the customer's current segment. [`db/segment-totals.sql`](../db/segment-totals.sql)
+says the same in SQL, and the published totals must equal its result.
+
+- A status change does not count an order twice.
+- A cancelled or deleted order is subtracted again.
+- A customer who changes segment takes earlier sales along. The source has no segment history, so any other
+  rule could not be checked against it.
+
+A window is published once event time has passed its end by one minute. If no newer event arrives, it is
+published after five more quiet minutes. If a closed window changes later, a correction follows with a higher
+`revision`. A window that loses all its orders is corrected to zero.
+
+## Known limits
+
+- **A dead broker or a killed service pauses the output, it does not corrupt it.** Transactions may stay open
+  for 30 seconds (`transaction.timeout.ms`), so that they survive the failover of a broker. The price: if the
+  service dies and its local state is lost too, consumers can wait up to 30 seconds for the abandoned
+  transaction to be rolled back.
+- **Orders and customers are separate topics.** An order can be enriched before its customer arrives. It is
+  then published with segment `UNKNOWN` and that record is not sent again. The totals do correct themselves.
+- **Changes missed for good.** If the replication slot is lost, a new snapshot repairs inserts and updates but
+  cannot report rows deleted in the gap. The [runbook](../ops/runbook.md#the-slot-is-lost) has the procedure.
+- **`TRUNCATE` is not captured.** Debezium skips it by default.
+- **State grows with the number of sold orders and of windows.** Nothing expires, because any order can still
+  be cancelled.

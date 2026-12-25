@@ -1,0 +1,12 @@
+{
+  "type": "record",
+  "name": "Customer",
+  "namespace": "dev.ordercdc.avro",
+  "doc": "The customer attributes used for enrichment. Internal. Names and emails never reach Kafka.",
+  "fields": [
+    {"name": "customerId", "type": "long"},
+    {"name": "segment", "type": "string"},
+    {"name": "country", "type": "string"},
+    {"name": "sourceCommittedAt", "type": {"type": "long", "logicalType": "timestamp-millis"}}
+  ]
+}

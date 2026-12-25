@@ -1,0 +1,15 @@
+[versions]
+spring-boot = "4.2.1"
+confluent = "8.4.1"
+avro = "1.12.2"
+archunit = "1.5.1"
+spotless = "8.12.0"
+
+[libraries]
+avro = { module = "org.apache.avro:avro", version.ref = "avro" }
+confluent-streams-avro-serde = { module = "io.confluent:kafka-streams-avro-serde", version.ref = "confluent" }
+archunit = { module = "com.tngtech.archunit:archunit-junit5", version.ref = "archunit" }
+
+[plugins]
+spring-boot = { id = "org.springframework.boot", version.ref = "spring-boot" }
+spotless = { id = "com.diffplug.spotless", version.ref = "spotless" }

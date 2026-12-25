@@ -1,0 +1,56 @@
+groups:
+  - name: order-cdc
+    rules:
+      - alert: ReplicationSlotNearLimit
+        # max_slot_wal_keep_size is 2 GB. When nothing is left, Postgres drops the log the connector
+        # still needs, and a new snapshot is required.
+        expr: pg_replication_slot_safe_wal_size_bytes < 1e9
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "Slot {{ $labels.slot_name }} can fall behind by only {{ $value | humanize1024 }}B more"
+          runbook: ops/runbook.md#replication-slot-near-its-limit
+
+      - alert: ReplicationSlotInactive
+        expr: pg_replication_slots_active == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "No connector reads slot {{ $labels.slot_name }}"
+          runbook: ops/runbook.md#connector-is-not-running
+
+      - alert: ConsumerLagGrowing
+        expr: |
+          sum(kafka_consumergroup_lag{consumergroup="order-cdc", topic="cdc.shop.orders"}) > 1000
+          and
+          sum(deriv(kafka_consumergroup_lag{consumergroup="order-cdc", topic="cdc.shop.orders"}[5m])) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "The service falls behind: {{ $value | humanize }} changes waiting"
+          runbook: ops/runbook.md#consumer-lag-is-growing
+
+      - alert: StreamsNotRunning
+        # The second part covers a service that is down and reports nothing at all
+        expr: order_cdc_streams_running == 0 or up{job="order-cdc"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "Kafka Streams is not processing"
+          runbook: ops/runbook.md#kafka-streams-is-not-running
+
+      - alert: DeadLetterRecords
+        # The offset, not a counter in the service, so a restart does not hide anything
+        expr: sum(increase(kafka_topic_partition_current_offset{topic="order-cdc.dlq"}[10m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "Unreadable change records reached the dead-letter topic"
+          runbook: ops/runbook.md#dead-letter-records
+
+      - alert: LatencyHigh
+        expr: histogram_quantile(0.99, sum by (le) (rate(order_cdc_latency_seconds_bucket[5m]))) > 2
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "p99 from commit to enrichment is {{ $value | humanizeDuration }}"
+          runbook: ops/runbook.md#latency-is-high

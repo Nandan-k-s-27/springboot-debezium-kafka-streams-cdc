@@ -1,0 +1,100 @@
+Topologies:
+   Sub-topology: 0
+    Source: read-customers (topics: [cdc.shop.customers])
+      --> latest-customers
+    Processor: latest-customers (stores: [customers])
+      --> customer-changes
+      <-- read-customers
+    Processor: customer-changes (stores: [])
+      --> keep-segment-changes
+      <-- latest-customers
+    Source: orders-by-customer-repartition-source (topics: [orders-by-customer-repartition])
+      --> orders-by-customer
+    Processor: keep-segment-changes (stores: [last-segments])
+      --> latest-segments
+      <-- customer-changes
+    Processor: orders-by-customer (stores: [customers])
+      --> measure-latency
+      <-- orders-by-customer-repartition-source
+    Source: sales-by-customer-subscription-registration-source (topics: [sales-by-customer-subscription-registration-topic])
+      --> sales-by-customer-subscription-receive
+    Processor: latest-segments (stores: [customer-segments])
+      --> sales-by-customer-foreign-join-subscription
+      <-- keep-segment-changes
+    Processor: measure-latency (stores: [])
+      --> key-by-order
+      <-- orders-by-customer
+    Processor: sales-by-customer-subscription-receive (stores: [sales-by-customer-subscription-store])
+      --> sales-by-customer-subscription-join-foreign
+      <-- sales-by-customer-subscription-registration-source
+    Processor: key-by-order (stores: [])
+      --> write-enriched-orders
+      <-- measure-latency
+    Processor: sales-by-customer-foreign-join-subscription (stores: [sales-by-customer-subscription-store])
+      --> sales-by-customer-subscription-response-sink
+      <-- latest-segments
+    Processor: sales-by-customer-subscription-join-foreign (stores: [customer-segments])
+      --> sales-by-customer-subscription-response-sink
+      <-- sales-by-customer-subscription-receive
+    Sink: sales-by-customer-subscription-response-sink (topic: sales-by-customer-subscription-response-topic)
+      <-- sales-by-customer-subscription-join-foreign, sales-by-customer-foreign-join-subscription
+    Sink: write-enriched-orders (topic: orders.enriched)
+      <-- key-by-order
+
+  Sub-topology: 1
+    Source: read-orders (topics: [cdc.shop.orders])
+      --> skip-tombstones
+    Processor: skip-tombstones (stores: [])
+      --> drop-duplicates
+      <-- read-orders
+    Processor: drop-duplicates (stores: [seen-events])
+      --> key-by-customer, keep-sold
+      <-- skip-tombstones
+    Source: sales-by-customer-subscription-response-source (topics: [sales-by-customer-subscription-response-topic])
+      --> sales-by-customer-subscription-response-resolver
+    Processor: keep-sold (stores: [])
+      --> latest-sold-orders
+      <-- drop-duplicates
+    Processor: sales-by-customer-subscription-response-resolver (stores: [sold-orders])
+      --> sales-by-customer-result
+      <-- sales-by-customer-subscription-response-source
+    Processor: key-by-customer (stores: [])
+      --> orders-by-customer-repartition-filter
+      <-- drop-duplicates
+    Processor: latest-sold-orders (stores: [sold-orders])
+      --> sales-by-customer-subscription-registration-processor
+      <-- keep-sold
+    Processor: sales-by-customer-result (stores: [sales])
+      --> sales-by-window
+      <-- sales-by-customer-subscription-response-resolver
+    Processor: orders-by-customer-repartition-filter (stores: [])
+      --> orders-by-customer-repartition-sink
+      <-- key-by-customer
+    Processor: sales-by-customer-subscription-registration-processor (stores: [])
+      --> sales-by-customer-subscription-registration-sink
+      <-- latest-sold-orders
+    Processor: sales-by-window (stores: [])
+      --> sum-sales-sink
+      <-- sales-by-customer-result
+    Sink: orders-by-customer-repartition-sink (topic: orders-by-customer-repartition)
+      <-- orders-by-customer-repartition-filter
+    Sink: sales-by-customer-subscription-registration-sink (topic: sales-by-customer-subscription-registration-topic)
+      <-- sales-by-customer-subscription-registration-processor
+    Sink: sum-sales-sink (topic: sales-by-window-repartition)
+      <-- sales-by-window
+
+  Sub-topology: 2
+    Source: sum-sales-source (topics: [sales-by-window-repartition])
+      --> sum-sales
+    Processor: sum-sales (stores: [segment-totals])
+      --> total-changes
+      <-- sum-sales-source
+    Processor: total-changes (stores: [])
+      --> publish-closed-windows
+      <-- sum-sales
+    Processor: publish-closed-windows (stores: [unpublished-totals, published-totals])
+      --> write-segment-totals
+      <-- total-changes
+    Sink: write-segment-totals (topic: orders.segment-totals-5m)
+      <-- publish-closed-windows
+

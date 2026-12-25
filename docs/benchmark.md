@@ -1,0 +1,68 @@
+# Benchmark and drill results
+
+Measured on 23 December 2026 on one laptop: Intel Core i5-1135G7 (8 threads), 8 GB RAM, Windows 11, Docker
+Desktop with 3.8 GB. Postgres, Kafka (one broker), Connect, the service and the load generator shared it, next
+to normal desktop programs. The numbers show how the design behaves, not what a server can do.
+
+## Latency and throughput
+
+Time from the commit in Postgres until a `read_committed` consumer has the record. `pgbench` sends at a fixed
+rate, so a slow system cannot hide its delay by receiving less work. One run of 40 seconds each, after a
+warm-up run.
+
+| Changes per second, delivered | Exactly once: p50 / p95 / p99 | At least once: p50 / p95 / p99 |
+|---|---|---|
+| 290 | 444 / 729 / 1,163 ms | 299 / 1,163 / 1,751 ms |
+| 590 | 533 / 1,473 / 2,051 ms | 277 / 715 / 1,703 ms |
+| 1,120 to 1,150 | 463 / 760 / 997 ms | 222 / 1,065 / 2,390 ms |
+
+- **Exactly-once costs 150 to 250 ms at the median.** Results become visible only when a transaction commits,
+  every 100 ms, and an enriched order passes through two transactions: before and after the repartition by
+  customer.
+- **The tail (p95, p99) is noise from the shared laptop.** It shows no order between the two modes.
+- **Highest steady rate seen: about 1,100 changes per second.** More could not be tested here. Asked for 2,400,
+  Postgres and `pgbench` delivered about 1,000 per second. In that run at-least-once kept up and exactly-once
+  fell behind by 20,000 changes, so with exactly-once this machine is at its limit there.
+- **One connector setting halved the latency.** Debezium waits up to `poll.interval.ms` before passing on
+  changes. Going from the default 500 ms to 100 ms cut the median from 854 to 444 ms and p99 from 2,168 to
+  1,163 ms at 300 changes per second.
+
+Repeat it with `./gradlew drill --args="bench 40 300 300 600 1200"`; the first run is the warm-up. For the
+second column, first restart the service with
+`PROCESSING_GUARANTEE=at_least_once docker compose up -d app`.
+
+## Failure drills
+
+After each drill, the published totals are compared with [`db/segment-totals.sql`](../db/segment-totals.sql),
+and every change on the input topic must appear exactly once on `orders.enriched`. Load: 300 changes per
+second.
+
+| # | Drill | Result | Measured |
+|---|---|---|---|
+| 1 (a) | `kill -9` the service 10 times | pass | 65,175 changes, none lost or repeated. From kill to ready again: median 23.6 s, worst 33.4 s |
+| 2 (a) | `kill -9` the connector 3 times | pass | **22,281 duplicates on the input, none on the output** |
+| 3 | `kill -9` one of three brokers for 60 s | pass | Publishing resumed without the broker. Longest pause 9.5 s with the old 10 s timeout and 17.9 s with the new 30 s one |
+| 4 (a) | Send bytes that are not Avro | pass | One dead letter, processing continued |
+| 5 (a) | Connector down while the log grows by 1.2 GB | pass | Alert fired with 900 MB left before the slot is lost. The connector then caught up |
+| 6 | Delete the service's local state | pass | Restored from Kafka, ready after 26.2 s, and after 31.7 s with the 30 s timeout |
+
+At the end of drill 5, after the benchmark runs as well, the stack had processed 395,965 changes: none were
+missing and none appeared twice.
+
+Drill 3 first failed, and that led to a change. While Kafka moved the partitions of the dead broker, the
+service's open transaction reached Kafka Streams' default timeout of 10 s and was aborted, so the service had
+to rebuild its tasks on top of the failover. Nothing was lost, but nothing was published for the
+rest of the outage. The timeout is now 30 s. The change does not make a failover faster. It keeps one that takes
+longer than 10 s, like the second run in the table, from ending in an abort.
+
+Limits of this evidence:
+
+- The latencies, and the drill results marked with (a), were measured before that change. A repeat of drill 1
+  with the new timeout did not finish, because the laptop ran out of memory and Java alone needed two to four
+  minutes to start. It is still to be done.
+- The integration tests also last ran before that change. They passed, 7 of 7.
+- Drills 1 and 2 passed once each with 10 and 3 kills. They were not repeated ten times in a row.
+- Drill 5 fills the log with artificial messages instead of waiting an hour.
+- Recovery time is mostly the start of the JVM on a busy laptop.
+- Three brokers are too much for 8 GB of RAM. In some runs they lost their controller although nothing had been
+  killed. Those runs are not counted, and drill 3 now checks that the service publishes steadily before the kill.

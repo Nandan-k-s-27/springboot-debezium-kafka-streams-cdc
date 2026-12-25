@@ -1,0 +1,18 @@
+{
+  "type": "record",
+  "name": "OrderChange",
+  "namespace": "dev.ordercdc.avro",
+  "doc": "One committed change to shop.orders. Internal: used for state and repartitioning, not published.",
+  "fields": [
+    {"name": "eventId", "type": "string", "doc": "table:primary key:log position. A resend carries the same id."},
+    {"name": "operation", "type": "string", "doc": "SNAPSHOT, CREATE, UPDATE or DELETE"},
+    {"name": "orderId", "type": "long"},
+    {"name": "customerId", "type": "long"},
+    {"name": "status", "type": "string"},
+    {"name": "amount", "type": {"type": "bytes", "logicalType": "decimal", "precision": 12, "scale": 2}},
+    {"name": "createdAt", "type": {"type": "long", "logicalType": "timestamp-micros"}},
+    {"name": "paidAt", "type": ["null", {"type": "long", "logicalType": "timestamp-micros"}], "default": null},
+    {"name": "sourceLsn", "type": "long"},
+    {"name": "sourceCommittedAt", "type": {"type": "long", "logicalType": "timestamp-millis"}}
+  ]
+}

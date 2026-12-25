@@ -1,0 +1,61 @@
+# promtool test rules ops/alerts.test.yml
+rule_files: [alerts.yml]
+evaluation_interval: 30s
+
+tests:
+  - name: slot alert fires while half of the limit is left
+    interval: 30s
+    input_series:
+      - { series: 'pg_replication_slot_safe_wal_size_bytes{slot_name="shop_cdc"}', values: "2e9 9e8x10" }
+    alert_rule_test:
+      - { alertname: ReplicationSlotNearLimit, eval_time: 30s, exp_alerts: [] }
+      - alertname: ReplicationSlotNearLimit
+        eval_time: 2m
+        exp_alerts:
+          - exp_labels: { severity: critical, slot_name: shop_cdc }
+            exp_annotations:
+              summary: "Slot shop_cdc can fall behind by only 858.3MiB more"
+              runbook: ops/runbook.md#replication-slot-near-its-limit
+
+  - name: a service that is gone counts as not running
+    interval: 30s
+    input_series:
+      - { series: 'up{job="order-cdc", instance="app:8080"}', values: "1 0x10" }
+    alert_rule_test:
+      - { alertname: StreamsNotRunning, eval_time: 1m, exp_alerts: [] }
+      - alertname: StreamsNotRunning
+        eval_time: 4m
+        exp_alerts:
+          - exp_labels: { severity: critical, job: order-cdc, instance: "app:8080" }
+            exp_annotations:
+              summary: "Kafka Streams is not processing"
+              runbook: ops/runbook.md#kafka-streams-is-not-running
+
+  - name: one dead letter is enough
+    interval: 30s
+    input_series:
+      - { series: 'kafka_topic_partition_current_offset{topic="order-cdc.dlq", partition="0"}', values: "0x5 1x10" }
+    alert_rule_test:
+      - { alertname: DeadLetterRecords, eval_time: 2m, exp_alerts: [] }
+      - alertname: DeadLetterRecords
+        eval_time: 4m
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "Unreadable change records reached the dead-letter topic"
+              runbook: ops/runbook.md#dead-letter-records
+
+  - name: lag must be both high and rising
+    interval: 30s
+    input_series:
+      - { series: 'kafka_consumergroup_lag{consumergroup="order-cdc", topic="cdc.shop.orders", partition="0"}', values: "0+200x40" }
+      - { series: 'kafka_consumergroup_lag{consumergroup="other", topic="cdc.shop.orders", partition="0"}', values: "9000x40" }
+    alert_rule_test:
+      - { alertname: ConsumerLagGrowing, eval_time: 5m, exp_alerts: [] }
+      - alertname: ConsumerLagGrowing
+        eval_time: 10m
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "The service falls behind: 4k changes waiting"
+              runbook: ops/runbook.md#consumer-lag-is-growing

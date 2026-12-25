@@ -1,0 +1,42 @@
+// Generates Java classes from src/main/avro with Avro's own compiler.
+// The community Gradle plugin for this was archived in 2023.
+import org.apache.avro.Schema
+import org.apache.avro.compiler.specific.SpecificCompiler
+import org.apache.avro.generic.GenericData
+
+buildscript {
+    repositories { mavenCentral() }
+    dependencies { classpath 'org.apache.avro:avro-compiler:1.12.2' }
+}
+
+@CacheableTask
+abstract class GenerateAvroJava extends DefaultTask {
+    @InputFiles
+    @PathSensitive(PathSensitivity.RELATIVE)
+    abstract ConfigurableFileCollection getSchemas()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutput()
+
+    @TaskAction
+    void generate() {
+        def target = output.get().asFile
+        target.deleteDir()
+        schemas.files.each { file ->
+            def compiler = new SpecificCompiler(new Schema.Parser().parse(file))
+            compiler.stringType = GenericData.StringType.String
+            compiler.enableDecimalLogicalType = true
+            compiler.createSetters = false
+            compiler.outputCharacterEncoding = 'UTF-8'
+            compiler.compileToDestination(file, target)
+        }
+    }
+}
+
+def generateAvroJava = tasks.register('generateAvroJava', GenerateAvroJava) {
+    description = 'Generates Java classes from the Avro schemas.'
+    schemas.from(fileTree('src/main/avro') { include '*.avsc' })
+    output = layout.buildDirectory.dir('generated/sources/avro')
+}
+
+sourceSets.main.java.srcDir generateAvroJava

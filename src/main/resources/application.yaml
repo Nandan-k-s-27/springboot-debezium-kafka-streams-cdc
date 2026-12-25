@@ -1,0 +1,44 @@
+spring:
+  application:
+    name: order-cdc
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    streams:
+      application-id: order-cdc
+      state-dir: ${STATE_DIR:build/streams-state}
+      properties:
+        processing.guarantee: ${PROCESSING_GUARANTEE:exactly_once_v2}
+        # A warm copy of the state on a second instance. Has no effect with one instance.
+        num.standby.replicas: ${STANDBY_REPLICAS:1}
+        errors.dead.letter.queue.topic.name: order-cdc.dlq
+        deserialization.exception.handler: dev.ordercdc.serde.BadRecordHandler
+        # Refuse to start if a store or internal topic has a generated name
+        ensure.explicit.internal.resource.naming: true
+        rocksdb.config.setter: dev.ordercdc.topology.BoundedRocksDbConfig
+        auto.offset.reset: earliest
+        # A killed instance is replaced after 10 s instead of 45 s
+        session.timeout.ms: 10000
+        heartbeat.interval.ms: 3000
+        # Must outlast the failover of a dead broker (9 s until Kafka notices, plus elections).
+        # With the default of 10 s Kafka aborts the open transaction in the middle of it.
+        producer.transaction.timeout.ms: 30000
+
+app:
+  schema-registry-url: ${SCHEMA_REGISTRY_URL:http://localhost:8081}
+  dedupe-window: PT24H
+  window-grace: PT1M
+  idle-timeout: PT5M
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      show-details: always
+      group:
+        readiness:
+          include: readinessState,streams
+        liveness:
+          include: livenessState

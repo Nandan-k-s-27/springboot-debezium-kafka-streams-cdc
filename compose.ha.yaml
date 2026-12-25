@@ -1,0 +1,66 @@
+# Three brokers, three replicas. Use it on an empty stack (docker compose down -v), because the
+# broker's stored cluster layout differs from the single-broker one:
+#
+#   docker compose -f compose.yaml -f compose.ha.yaml up -d
+#
+# With min.insync.replicas=2, one broker can fail without stopping writes or losing data.
+
+x-ha-env: &ha-env
+  KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-1:29093,2@kafka-2:29093,3@kafka-3:29093
+  KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+  KAFKA_MIN_INSYNC_REPLICAS: 2
+  KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+  KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 3
+  KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 2
+
+services:
+  kafka-1:
+    environment: *ha-env
+
+  kafka-2:
+    extends: { file: compose.yaml, service: kafka-1 }
+    ports: !override ["127.0.0.1:${KAFKA_2_PORT:-9093}:9092"]
+    volumes: !override ["kafka-2-data:/var/lib/kafka/data"]
+    environment:
+      <<: *ha-env
+      KAFKA_NODE_ID: 2
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-2:29092,HOST://127.0.0.1:${KAFKA_2_PORT:-9093}
+
+  kafka-3:
+    extends: { file: compose.yaml, service: kafka-1 }
+    ports: !override ["127.0.0.1:${KAFKA_3_PORT:-9094}:9092"]
+    volumes: !override ["kafka-3-data:/var/lib/kafka/data"]
+    environment:
+      <<: *ha-env
+      KAFKA_NODE_ID: 3
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-3:29092,HOST://127.0.0.1:${KAFKA_3_PORT:-9094}
+
+  create-topics:
+    depends_on:
+      kafka-2: { condition: service_healthy }
+      kafka-3: { condition: service_healthy }
+    environment:
+      REPLICATION_FACTOR: 3
+
+  schema-registry:
+    environment:
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: PLAINTEXT://kafka-1:29092,PLAINTEXT://kafka-2:29092,PLAINTEXT://kafka-3:29092
+      SCHEMA_REGISTRY_KAFKASTORE_TOPIC_REPLICATION_FACTOR: 3
+
+  connect:
+    environment:
+      BOOTSTRAP_SERVERS: kafka-1:29092,kafka-2:29092,kafka-3:29092
+      CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: 3
+      CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: 3
+      CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: 3
+
+  app:
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka-1:29092,kafka-2:29092,kafka-3:29092
+
+  kafka-exporter:
+    command: ["--kafka.server=kafka-1:29092", "--kafka.server=kafka-2:29092", "--kafka.server=kafka-3:29092"]
+
+volumes:
+  kafka-2-data:
+  kafka-3-data:

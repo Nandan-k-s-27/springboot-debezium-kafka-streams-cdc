@@ -1,0 +1,141 @@
+import org.springframework.boot.gradle.plugin.SpringBootPlugin
+
+plugins {
+    id 'java'
+    alias(libs.plugins.spring.boot)
+    alias(libs.plugins.spotless)
+}
+
+apply from: 'gradle/avro-codegen.gradle'
+
+group = 'dev.ordercdc'
+version = '1.0.0'
+
+java {
+    toolchain { languageVersion = JavaLanguageVersion.of(25) }
+}
+
+repositories {
+    mavenCentral()
+    maven {
+        url = 'https://packages.confluent.io/maven/'
+        content { includeGroupByRegex 'io\\.confluent.*' }
+    }
+}
+
+sourceSets {
+    // Failure drills and the load test. They drive the compose stack from outside.
+    drill {
+        compileClasspath += main.output
+        runtimeClasspath += main.output
+    }
+}
+
+configurations {
+    drillImplementation.extendsFrom implementation
+    drillRuntimeOnly.extendsFrom runtimeOnly
+}
+
+dependencies {
+    implementation platform(SpringBootPlugin.BOM_COORDINATES)
+    implementation 'org.springframework.boot:spring-boot-starter-kafka'
+    implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'
+    implementation 'org.springframework.boot:spring-boot-starter-validation'
+    implementation 'org.apache.kafka:kafka-streams'
+    implementation libs.avro
+    implementation(libs.confluent.streams.avro.serde) {
+        // Confluent's own Kafka build (8.4.1-ccs) would otherwise replace Apache Kafka 4.4.0
+        exclude group: 'org.apache.kafka'
+    }
+    runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
+
+    drillRuntimeOnly 'org.postgresql:postgresql'
+}
+
+testing {
+    suites {
+        configureEach {
+            useJUnitJupiter()
+            dependencies {
+                implementation platform(SpringBootPlugin.BOM_COORDINATES)
+                implementation 'org.springframework.boot:spring-boot-starter-test'
+            }
+            targets.configureEach {
+                testTask.configure {
+                    maxHeapSize = '512m'
+                    // Postgres rejects old zone names such as Asia/Calcutta, which Windows still reports
+                    systemProperty 'user.timezone', 'UTC'
+                    // RocksDB and Mockito load native code and agents
+                    jvmArgs '--enable-native-access=ALL-UNNAMED', '-XX:+EnableDynamicAgentLoading'
+                    testLogging {
+                        events 'passed', 'skipped', 'failed'
+                        exceptionFormat = 'full'
+                    }
+                }
+            }
+        }
+        test {
+            dependencies {
+                implementation 'org.apache.kafka:kafka-streams-test-utils'
+                implementation libs.archunit
+            }
+            targets.configureEach {
+                testTask.configure {
+                    // ./gradlew test -PupdateTopology=true accepts a deliberate topology change
+                    systemProperty 'updateTopology', providers.gradleProperty('updateTopology').getOrElse('false')
+                }
+            }
+        }
+        integrationTest(JvmTestSuite) {
+            dependencies {
+                implementation project()
+                implementation sourceSets.drill.output // the check that totals equal the source
+                implementation 'org.springframework.boot:spring-boot-testcontainers'
+                implementation 'org.testcontainers:testcontainers-junit-jupiter'
+                implementation 'org.testcontainers:testcontainers-kafka'
+                implementation 'org.testcontainers:testcontainers-postgresql'
+                implementation 'org.awaitility:awaitility'
+                runtimeOnly 'org.postgresql:postgresql'
+            }
+            targets.configureEach { testTask.configure { shouldRunAfter test } }
+        }
+    }
+}
+
+configurations {
+    integrationTestImplementation.extendsFrom implementation
+    integrationTestRuntimeOnly.extendsFrom runtimeOnly
+}
+
+def connectImage = tasks.register('connectImage', Exec) {
+    description = 'Builds the Kafka Connect image. Docker caches it, so repeating this is quick.'
+    commandLine 'docker', 'build', '--quiet', '--tag', 'order-cdc-connect', 'connect'
+}
+tasks.named('integrationTest') { dependsOn connectImage }
+
+tasks.named('check') { dependsOn testing.suites.integrationTest }
+
+tasks.register('drill', JavaExec) {
+    description = 'Runs failure drills or the load test against the compose stack, for example --args="1 2".'
+    group = 'verification'
+    classpath = sourceSets.drill.runtimeClasspath
+    mainClass = 'dev.ordercdc.drill.DrillRunner'
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+    maxHeapSize = '384m'
+    systemProperty 'user.timezone', 'UTC'
+    systemProperty 'logback.configurationFile', file('src/drill/logback.xml')
+}
+
+springBoot { buildInfo { excludes = ['time'] } }
+
+tasks.named('bootJar') { archiveFileName = 'order-cdc.jar' }
+tasks.named('jar') { enabled = true; archiveClassifier = 'plain' }
+
+spotless {
+    java {
+        target 'src/*/java/**/*.java'
+        googleJavaFormat()
+        removeUnusedImports()
+    }
+}

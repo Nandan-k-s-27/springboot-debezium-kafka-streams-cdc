@@ -1,0 +1,14 @@
+{
+  "type": "record",
+  "name": "SegmentTotal",
+  "namespace": "dev.ordercdc.avro",
+  "doc": "Sales of one segment in one 5-minute window. Published on orders.segment-totals-5m, keyed by segment@windowStart.",
+  "fields": [
+    {"name": "segment", "type": "string"},
+    {"name": "windowStart", "type": {"type": "long", "logicalType": "timestamp-millis"}, "doc": "Inclusive"},
+    {"name": "windowEnd", "type": {"type": "long", "logicalType": "timestamp-millis"}, "doc": "Exclusive"},
+    {"name": "orderCount", "type": "long"},
+    {"name": "totalAmount", "type": {"type": "bytes", "logicalType": "decimal", "precision": 20, "scale": 2}},
+    {"name": "revision", "type": "int", "default": 0, "doc": "1 for the first published total. Higher numbers replace lower ones: a late, cancelled or deleted order changed a closed window."}
+  ]
+}

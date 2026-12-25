@@ -1,0 +1,11 @@
+{
+  "type": "record",
+  "name": "Sale",
+  "namespace": "dev.ordercdc.avro",
+  "doc": "What one sold order currently adds to its segment's window. Internal.",
+  "fields": [
+    {"name": "segment", "type": "string"},
+    {"name": "windowStart", "type": {"type": "long", "logicalType": "timestamp-millis"}},
+    {"name": "amount", "type": {"type": "bytes", "logicalType": "decimal", "precision": 12, "scale": 2}}
+  ]
+}
