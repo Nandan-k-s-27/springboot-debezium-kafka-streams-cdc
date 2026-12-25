@@ -109,14 +109,14 @@ tests:
               runbook: ops/runbook.md#kafka-streams-is-not-running
       - { alertname: StreamsRestartLoop, eval_time: 22m, exp_alerts: [] }
 
-  - name: monitoring that works is not blind
+  - name: monitoring that works is not blind, also before the first order, when no lag is reported
     interval: 30s
     input_series:
       - { series: 'up{job="postgres", instance="postgres-exporter:9187"}', values: "1x20" }
       - { series: 'up{job="kafka", instance="kafka-exporter:9308"}', values: "1x20" }
       - { series: 'pg_up{job="postgres", instance="postgres-exporter:9187"}', values: "1x20" }
       - { series: 'pg_replication_slots_active{slot_name="shop_cdc", database="shop"}', values: "1x20" }
-      - { series: 'kafka_consumergroup_lag{consumergroup="order-cdc", topic="cdc.shop.orders", partition="0"}', values: "0x20" }
+      - { series: 'kafka_consumergroup_members{consumergroup="order-cdc"}', values: "1x20" }
     alert_rule_test:
       - { alertname: MonitoringBlind, eval_time: 10m, exp_alerts: [] }
 
@@ -127,7 +127,7 @@ tests:
       - { series: 'pg_up{job="postgres", instance="postgres-exporter:9187"}', values: "1x20" }
       - { series: 'pg_replication_slots_active{slot_name="shop_cdc", database="shop"}', values: "1x20" }
       - { series: 'up{job="kafka", instance="kafka-exporter:9308"}', values: "1 0x20" }
-      - { series: 'kafka_consumergroup_lag{consumergroup="order-cdc", topic="cdc.shop.orders", partition="0"}', values: "0 stale" }
+      - { series: 'kafka_consumergroup_members{consumergroup="order-cdc"}', values: "1 stale" }
     alert_rule_test:
       - { alertname: MonitoringBlind, eval_time: 5m, exp_alerts: [] }
       - alertname: MonitoringBlind
@@ -137,7 +137,7 @@ tests:
             exp_annotations: &blind
               summary: "Metrics are missing that other alerts need"
               runbook: ops/runbook.md#monitoring-is-blind
-          - exp_labels: { severity: critical, consumergroup: order-cdc, topic: cdc.shop.orders }
+          - exp_labels: { severity: critical, consumergroup: order-cdc }
             exp_annotations: *blind
 
   - name: Postgres that cannot be reached, or has no slot, leaves its exporter up
@@ -147,7 +147,7 @@ tests:
       - { series: 'pg_up{job="postgres", instance="postgres-exporter:9187"}', values: "1 0x20" }
       - { series: 'pg_replication_slots_active{slot_name="shop_cdc", database="shop"}', values: "1 stale" }
       - { series: 'up{job="kafka", instance="kafka-exporter:9308"}', values: "1x20" }
-      - { series: 'kafka_consumergroup_lag{consumergroup="order-cdc", topic="cdc.shop.orders", partition="0"}', values: "0x20" }
+      - { series: 'kafka_consumergroup_members{consumergroup="order-cdc"}', values: "1x20" }
     alert_rule_test:
       - alertname: MonitoringBlind
         eval_time: 6m

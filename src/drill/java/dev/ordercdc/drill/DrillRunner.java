@@ -195,7 +195,7 @@ public final class DrillRunner {
       producer.send(new ProducerRecord<>(Topics.ORDERS, "bad", "not avro".getBytes())).get();
     }
     finish(load(Duration.ofSeconds(5)));
-    waitFor("the dead letter", Duration.ofSeconds(30), () -> deadLetters() > deadLettersBefore);
+    waitFor("the dead letter", PATIENCE, () -> deadLetters() > deadLettersBefore);
     boolean exact = settledExactly(1);
     long added = deadLetters() - deadLettersBefore;
     report("4 send bytes that are not Avro", exact, "dead letters: " + added);
@@ -203,8 +203,8 @@ public final class DrillRunner {
 
   /**
    * Writes 1.2 GB of log while the connector is down. That is what an hour or more of real load
-   * does, without the wait. Debezium receives these messages when it returns, and drops them
-   * because of {@code message.prefix.exclude.list} in connect/shop-connector.json.
+   * does, without the wait. Debezium skips these messages while it looks for its position, so this
+   * drill does not test {@code message.prefix.exclude.list}. An integration test does.
    */
   private void fillTheLog() throws Exception {
     stack.kill("connect");
@@ -294,8 +294,7 @@ public final class DrillRunner {
 
   /** Without this, pgbench blocks when the pipe is full. Shows why a load failed. */
   private static void drain(Process load) {
-    load
-        .inputReader()
+    load.inputReader()
         .lines()
         .filter(line -> line.contains("error"))
         .forEach(line -> System.out.println("  " + line));

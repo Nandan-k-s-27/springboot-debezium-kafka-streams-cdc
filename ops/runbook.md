@@ -38,6 +38,8 @@ docker compose logs --tail 100 connect
 
 - **Task `FAILED`:** fix the cause in the trace, then
   `curl -X POST "localhost:8083/connectors/shop-connector/restart?includeTasks=true&onlyFailed=true"`.
+  This is also needed after a longer outage of the Schema Registry. The connector retries for a few minutes, at
+  most about 9, and then fails.
 - **No connector:** `docker compose run --rm -T --no-deps register-connector`.
 - **Slot is lost** (`wal_status = lost`, or the log says the slot was invalidated):
   [rebuild](#rebuild-from-a-new-snapshot).
@@ -70,8 +72,9 @@ everything behind it again. Use it when:
 - **An internal topic has an unreadable record:** see
   [Kafka Streams is not running](#kafka-streams-is-not-running).
 
-The script has **not been rehearsed yet**. It was only checked against the source code of the tools. Try it on a
-copy before you need it in production.
+CI rehearses the script on a small database (`.github/workflows/drills.yml`): the slot is dropped, orders are
+deleted unseen, and the totals must be right afterwards. It runs there with `--yes`, so the questions are not
+covered, and neither is a large database. Try it on a copy before you need it in production.
 
 1. **Stop the consumers of `orders.segment-totals-5m`.** Revisions start at 1 again, so with the rule "ignore a
    lower revision" they would reject every new total.
@@ -159,7 +162,7 @@ Metrics are missing, so other alerts would stay quiet whatever happens. The labe
 |---|---|---|
 | `job` | The exporter is down, or `postgres-exporter` cannot reach Postgres | Read the log of the exporter, then of Postgres or Kafka |
 | `slot_name` | The slot does not exist, or its exporter is down | Check with the slot query [above](#replication-slot-near-its-limit). Without a slot, [rebuild](#rebuild-from-a-new-snapshot) |
-| `consumergroup` | The service has no stored position, or `kafka-exporter` is down | Check that the service runs. If it was down for a long time, [rebuild](#rebuild-from-a-new-snapshot) |
+| `consumergroup` | Kafka does not know the service's consumer group, or `kafka-exporter` is down | Check that the service runs. If it was down for a long time, [rebuild](#rebuild-from-a-new-snapshot) |
 
 ## Updating an existing database
 

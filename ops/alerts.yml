@@ -81,12 +81,13 @@ groups:
           runbook: ops/runbook.md#latency-is-high
 
       - alert: MonitoringBlind
-        # Without these metrics the alerts above stay quiet whatever happens
+        # Without these metrics the alerts above stay quiet whatever happens. The group and not its lag,
+        # because the lag is only reported once there has been an order.
         expr: |
           up{job=~"postgres|kafka"} == 0
           or pg_up == 0
           or absent(pg_replication_slots_active{slot_name="shop_cdc"})
-          or absent(kafka_consumergroup_lag{consumergroup="order-cdc", topic="cdc.shop.orders"})
+          or absent(kafka_consumergroup_members{consumergroup="order-cdc"})
         for: 5m
         labels: { severity: critical }
         annotations:

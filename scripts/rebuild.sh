@@ -24,7 +24,8 @@ case "$#:${1:-}" in
 esac
 
 step="Checking the stack"
-advice="Nothing was changed."
+advice="This run has changed nothing. If an earlier run got as far as deleting the connector's position,
+do not start the connector or the service by hand."
 
 say() { printf '\n== %s\n' "$1"; step=$1; }
 die() { echo "$*" >&2; exit 1; }
@@ -106,6 +107,13 @@ old_topics_are_gone() {
 running_apps() {
   timeout 60 docker ps -q --filter "label=com.docker.compose.project=$project" \
     --filter label=com.docker.compose.service=app
+}
+
+# Until a finished position is saved, a restart of Connect would take the snapshot again
+snapshot_is_saved() {
+  local offsets
+  offsets=$(request "$connector/offsets") || return 1
+  grep -q '"lsn"' <<<"$offsets" && ! grep -qE '"snapshot_completed" *: *false' <<<"$offsets"
 }
 
 app_is_ready() {
@@ -246,15 +254,18 @@ while true; do
   if [ "$(grep -cF 'Snapshot step 1 - Preparing' <<<"$log")" -gt 1 ]; then
     die "The snapshot was interrupted and has started again."
   fi
-  if grep -qF 'Snapshot ended with SnapshotResult [status=COMPLETED' <<<"$log"; then break; fi
+  if grep -qF 'Snapshot ended with SnapshotResult [status=COMPLETED' <<<"$log" && snapshot_is_saved; then
+    break
+  fi
   status=$(request "$connector/status") || status=
   case "$status" in
     *'"state":"FAILED"'*) die "The connector has failed: $status" ;;
   esac
   if [ "$SECONDS" -ge "$end" ]; then
-    advice="Look at the log of connect first. If the snapshot is still working, let it finish. When the
-log says \"Snapshot ended with SnapshotResult [status=COMPLETED\", after one single start, the
-rebuild is complete. Otherwise run this script again."
+    advice="Look at the log of connect first. If the snapshot is still working, let it finish. The rebuild
+is complete when the log says \"Snapshot ended with SnapshotResult [status=COMPLETED\", after one single
+start, and $connector/offsets shows an lsn without \"snapshot_completed\":false.
+Otherwise run this script again."
     die "The snapshot has not finished in time."
   fi
   sleep 5

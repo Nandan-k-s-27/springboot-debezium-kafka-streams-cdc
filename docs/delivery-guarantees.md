@@ -25,6 +25,8 @@ state of the order.
 
 If the database clock runs more than one hour ahead of Kafka, the time of the Kafka record is used instead of the
 commit time, because brokers reject such timestamps. `sourceCommittedAt` in the output keeps the original value.
+If that clock is more than a day ahead, a change that is sent again after an outage of more than a day can appear
+twice on `orders.enriched`, with the same `eventId`.
 
 A new snapshot is different. It reads every row again under a new log position, so `orders.enriched` gets one
 `SNAPSHOT` record per existing order. The totals do not change, because they are computed from the latest

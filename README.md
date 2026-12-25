@@ -83,16 +83,16 @@ On one laptop with 8 GB of RAM that ran everything at once, on 23 December 2026.
 
 | Question | Answer |
 |---|---|
-| Totals after 10 kills of the service | Equal to SQL. No change lost or repeated. Not proven that the last kill was under load |
+| Totals after 10 kills of the service | Equal to SQL. No change lost or repeated |
 | Totals after 3 kills of the connector | Equal to SQL. 22,281 duplicates came in, none went out |
 | Latency from commit to consumer, at 290 changes per second | p50 444 ms, p95 729 ms, p99 1.2 s |
 | Highest steady rate seen | About 1,100 changes per second |
 | Price of exactly-once | 150 to 250 ms at the median, compared with at-least-once |
-| Pause when one of three brokers dies | 10 to 18 seconds, then it continues without the broker |
+| Pause when one of three brokers dies | 10 to 25 seconds, then it continues without the broker |
 
-All but the last row were measured before the transaction timeout was raised from 10 to 30 seconds. Repeating them
-is still open. A repeat of drill 4 gave up waiting for the dead letter on the overloaded laptop, cause unknown.
-The integration tests did pass after that change, 7 of 7, in GitHub CI on 25 December 2026 (UTC).
+All but the last row were measured before the transaction timeout was raised from 10 to 30 seconds. With the new
+timeout, all six failure drills passed on GitHub's machines on 25 December 2026 (UTC), with all 10 kills of the
+service under load. Latency and rates are still to be measured again.
 
 ## A three-minute demo
 

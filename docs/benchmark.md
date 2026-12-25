@@ -55,21 +55,39 @@ to rebuild its tasks on top of the failover. Nothing was lost, but nothing was p
 rest of the outage. The timeout is now 30 s. The change does not make a failover faster. It keeps one that takes
 longer than 10 s, like the second run in the table, from ending in an abort.
 
+### Repeated on GitHub's machines
+
+On 25 December 2026 (UTC), with the 30 s timeout and the stricter drills, each group of drills on a machine and
+an empty stack of its own ([run](https://github.com/Nandan-k-s-27/springboot-debezium-kafka-streams-cdc/actions/runs/51843829697)).
+Totals equal to SQL and no change missing or repeated, in all of them.
+
+| # | Result | Measured |
+|---|---|---|
+| 1 | pass | 89,948 changes, 10 of 10 kills under load. From kill to ready again: median 9.5 s, worst 10.7 s |
+| 2 | pass | 35,743 changes, 3 duplicates on the input, none on the output |
+| 3 | pass | 44,662 changes. Publishing resumed without the broker, longest pause 24.5 s |
+| 4 | pass | One dead letter, processing continued |
+| 5 | pass | Alert fired with 903 MB left, slot kept |
+| 6 | pass | Ready after 7.8 s |
+
+The same run rehearsed [`scripts/rebuild.sh`](../scripts/rebuild.sh) after the slot was dropped and orders were
+deleted unseen. The totals were equal to SQL again.
+
 Limits of this evidence:
 
-- The latencies, and the drill results marked with (a), were measured before that change. A repeat of drill 1
-  with the new timeout did not finish, because the laptop ran out of memory and Java alone needed two to four
-  minutes to start. It is still to be done.
-- After that change, drill 4 gave up waiting for the dead letter on the overloaded laptop. The cause was not
-  established, so it has to be repeated as well.
+- The latencies and rates, and the laptop's drill results marked with (a), were measured before that change. The
+  latencies and rates are still to be measured again.
+- After that change, drill 4 gave up waiting for the dead letter on the overloaded laptop, after 30 seconds. The
+  cause was not established. It passed on GitHub's machines, and now waits as long as the other drills.
 - The integration tests ran after that change in GitHub CI, on 25 December 2026 (UTC), and passed, 7 of 7.
-- **It is not proven that all 10 kills of drill 1 happened under load.** When the service was ready again after
-  the last kill, the load had already finished.
-- All results come from the first version of the drills. Since then, drill 1 asks Postgres right after each kill
+- On the laptop it is not proven that all 10 kills of drill 1 happened under load. When the service was ready
+  again after the last kill, the load had already finished.
+- The laptop's results come from the first version of the drills. Since then, drill 1 asks Postgres right after each kill
   and reports how many kills hit a running load. Every drill now fails when no change arrived, when `pgbench`
   fails or when an unexpected dead letter appears.
-- Drill 5 was measured before the connector was set to ignore the messages that fill the log.
-- Drills 1 and 2 passed once each with 10 and 3 kills. They were not repeated ten times in a row.
+- Drill 5 does not test that the connector ignores logical messages. After a restart Debezium skips them anyway
+  while it looks for its position. An integration test covers that setting.
+- Drills 1 and 2 passed once on each machine, with 10 and 3 kills. They were not repeated ten times in a row.
 - Drill 5 fills the log with artificial messages instead of waiting an hour.
 - Recovery time was mostly the start of the JVM on a busy laptop, with little state. It grows with the state,
   because after a kill the service reads all of it again from Kafka.
