@@ -169,6 +169,20 @@ class OrderEnrichmentTopologyTest {
       assertThat(latestTotals()).containsExactlyEntriesOf(Map.of(RETAIL_AT_TEN, "1 x 10.00"));
     }
 
+    /** A snapshot carries the current log position, which the next change can have as well. */
+    @Test
+    void changeAtTheLogPositionOfASnapshotRowIsKept() {
+      customer("c", 7, "RETAIL", TEN);
+      sendOrder(DebeziumRows.order("r", 1, 7, "NEW", "10.00", null, 500, TEN));
+      sendOrder(DebeziumRows.order("u", 1, 7, "PAID", "10.00", TEN, 500, TEN));
+
+      assertThat(enriched.readValuesToList())
+          .extracting(EnrichedOrder::getOperation)
+          .containsExactly("SNAPSHOT", "UPDATE");
+      closeWindows();
+      assertThat(latestTotals()).containsExactlyEntriesOf(Map.of(RETAIL_AT_TEN, "1 x 10.00"));
+    }
+
     @Test
     void commitTimeFarAheadOfKafkaIsNotUsedAsEventTime() {
       order("c", 1, 7, "NEW", "10.00", null, TEN.plus(Duration.ofHours(2)));
@@ -378,6 +392,21 @@ class OrderEnrichmentTopologyTest {
       assertThat(latestTotals())
           .containsEntry(RETAIL_AT_TEN, "0 x 0.00")
           .containsEntry("PREMIUM@2026-01-01T10:00:00Z", "1 x 10.00");
+    }
+
+    /**
+     * The join compares hashes of the stored order. Hashed as Avro, the order would register its
+     * schema for the join's own topic, and an edited schema would break the join.
+     */
+    @Test
+    void joinDoesNotDependOnTheSchemaOfTheStoredOrder() throws Exception {
+      paidOrder(1, "10.00", TEN);
+      closeWindows();
+      assertThat(latestTotals()).containsExactlyEntriesOf(Map.of(RETAIL_AT_TEN, "1 x 10.00"));
+
+      assertThat(MockSchemaRegistry.getClientForScope(REGISTRY_SCOPE).getAllSubjects())
+          .isNotEmpty()
+          .noneMatch(subject -> subject.contains("subscription-registration"));
     }
 
     @Test
