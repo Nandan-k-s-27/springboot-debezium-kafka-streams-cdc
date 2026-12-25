@@ -4,7 +4,7 @@
   "namespace": "dev.ordercdc.avro",
   "doc": "One change to an order, joined to its customer. Published on orders.enriched, keyed by order id.",
   "fields": [
-    {"name": "eventId", "type": "string", "doc": "Unique per change: table:primary key:log position"},
+    {"name": "eventId", "type": "string", "doc": "Unique per change: table:primary key:log position, with :snapshot added for a SNAPSHOT"},
     {"name": "operation", "type": "string", "doc": "SNAPSHOT, CREATE, UPDATE or DELETE. A DELETE carries the last values of the row."},
     {"name": "orderId", "type": "long"},
     {"name": "customerId", "type": "long"},

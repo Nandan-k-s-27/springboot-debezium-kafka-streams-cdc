@@ -31,9 +31,10 @@ record ChangeRow(GenericRecord fields) {
   OrderChange toOrderChange() {
     long orderId = required("id", Long.class);
     long lsn = required("__lsn", Long.class);
+    Operation operation = operation();
     return OrderChange.newBuilder()
-        .setEventId("shop.orders:" + orderId + ":" + lsn)
-        .setOperation(operation().name())
+        .setEventId(eventId(orderId, lsn, operation))
+        .setOperation(operation.name())
         .setOrderId(orderId)
         .setCustomerId(required("customer_id", Long.class))
         .setStatus(text("status"))
@@ -58,6 +59,15 @@ record ChangeRow(GenericRecord fields) {
         .setCountry(text("country"))
         .setSourceCommittedAt(committedAt())
         .build();
+  }
+
+  /**
+   * The same for a resend, different for every other change. A snapshot row carries the log
+   * position at which the snapshot began, and the next change of that order can have the same one.
+   */
+  private static String eventId(long orderId, long lsn, Operation operation) {
+    String id = "shop.orders:" + orderId + ":" + lsn;
+    return operation == Operation.SNAPSHOT ? id + ":snapshot" : id;
   }
 
   private Operation operation() {
