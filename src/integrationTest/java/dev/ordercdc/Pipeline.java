@@ -33,8 +33,6 @@ import org.testcontainers.utility.MountableFile;
  */
 final class Pipeline {
 
-  static final String DLQ = "order-cdc.dlq";
-
   private static final String DEBEZIUM_PASSWORD = "secret";
   private static final Network NETWORK = Network.newNetwork();
 
@@ -109,7 +107,7 @@ final class Pipeline {
                   Topics.CUSTOMERS,
                   Topics.ENRICHED_ORDERS,
                   Topics.SEGMENT_TOTALS,
-                  DLQ,
+                  Topics.DEAD_LETTERS,
                   "__debezium-heartbeat.cdc")
               .map(name -> new NewTopic(name, 3, (short) 1))
               .toList();

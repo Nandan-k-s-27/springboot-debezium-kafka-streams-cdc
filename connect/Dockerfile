@@ -10,6 +10,9 @@ RUN cp -rL /usr/share/java/kafka-serde-tools /avro-converter \
 
 FROM quay.io/debezium/connect:3.8.0.Final
 COPY --from=confluent --chown=kafka:kafka /avro-converter /kafka/plugins/avro-converter
-# The image contains 14 connectors and scans all of them at every start. Show it only what we use.
-RUN ln -s /kafka/connect/debezium-connector-postgres /kafka/plugins/
+# The image contains 14 connectors, scans all of them at every start, and most known vulnerabilities
+# are in the libraries of the others. Keep only the one we use.
+RUN ln -s /kafka/connect/debezium-connector-postgres /kafka/plugins/ \
+    && find /kafka/connect -mindepth 1 -maxdepth 1 ! -name debezium-connector-postgres -exec rm -r {} + \
+    && rm -r /kafka/external_libs/apicurio
 ENV CONNECT_PLUGIN_PATH=/kafka/plugins

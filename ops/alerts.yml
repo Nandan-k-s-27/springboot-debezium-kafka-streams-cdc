@@ -11,6 +11,14 @@ groups:
           summary: "Slot {{ $labels.slot_name }} can fall behind by only {{ $value | humanize1024 }}B more"
           runbook: ops/runbook.md#replication-slot-near-its-limit
 
+      - alert: ReplicationSlotLost
+        # A lost slot has no safe_wal_size any more, so the alert above goes quiet at that moment
+        expr: pg_replication_slot_wal_status{wal_status="lost"} == 1
+        labels: { severity: critical }
+        annotations:
+          summary: "Postgres has given up slot {{ $labels.slot_name }}. Changes are missing"
+          runbook: ops/runbook.md#rebuild-from-a-new-snapshot
+
       - alert: ReplicationSlotInactive
         expr: pg_replication_slots_active == 0
         for: 2m
@@ -18,6 +26,15 @@ groups:
         annotations:
           summary: "No connector reads slot {{ $labels.slot_name }}"
           runbook: ops/runbook.md#connector-is-not-running
+
+      - alert: ConnectorBlocked
+        # The connector sends a heartbeat every 10 s. It can hold the slot and still send nothing.
+        expr: increase(kafka_topic_partition_current_offset{topic="__debezium-heartbeat.cdc"}[5m]) == 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "The connector has sent no heartbeat for 10 minutes"
+          runbook: ops/runbook.md#connector-is-blocked
 
       - alert: ConsumerLagGrowing
         expr: |
@@ -39,6 +56,14 @@ groups:
           summary: "Kafka Streams is not processing"
           runbook: ops/runbook.md#kafka-streams-is-not-running
 
+      - alert: StreamsRestartLoop
+        # Between two restarts the service can look healthy for a moment, so the alert above may miss it
+        expr: changes(process_start_time_seconds{job="order-cdc"}[15m]) > 2
+        labels: { severity: critical }
+        annotations:
+          summary: "The service restarted {{ $value }} times in 15 minutes"
+          runbook: ops/runbook.md#kafka-streams-is-not-running
+
       - alert: DeadLetterRecords
         # The offset, not a counter in the service, so a restart does not hide anything
         expr: sum(increase(kafka_topic_partition_current_offset{topic="order-cdc.dlq"}[10m])) > 0
@@ -54,3 +79,17 @@ groups:
         annotations:
           summary: "p99 from commit to enrichment is {{ $value | humanizeDuration }}"
           runbook: ops/runbook.md#latency-is-high
+
+      - alert: MonitoringBlind
+        # Without these metrics the alerts above stay quiet whatever happens. The group and not its lag,
+        # because the lag is only reported once there has been an order.
+        expr: |
+          up{job=~"postgres|kafka"} == 0
+          or pg_up == 0
+          or absent(pg_replication_slots_active{slot_name="shop_cdc"})
+          or absent(kafka_consumergroup_members{consumergroup="order-cdc"})
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Metrics are missing that other alerts need"
+          runbook: ops/runbook.md#monitoring-is-blind

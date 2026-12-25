@@ -1,0 +1,111 @@
+# Failure drills and a rehearsal of scripts/rebuild.sh on the real compose stack. They need more memory
+# than a small laptop has. Each group gets a machine and an empty stack of its own.
+name: drills
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/drills.yml
+      - Dockerfile
+      - build.gradle
+      - compose*.yaml
+      - connect/**
+      - db/**
+      - ops/**
+      - scripts/**
+      - src/drill/**
+      - src/main/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: drills-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  drill:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: service killed, drills: "1" }
+          - { name: connector killed, drills: "2" }
+          - { name: broker killed, drills: "3", files: "compose.yaml:compose.ha.yaml" }
+          - { name: bad bytes and lost state, drills: "4 6" }
+          - { name: log grows, drills: "5", profiles: observability }
+          - { name: rebuild, drills: "4", rebuild: true }
+    env:
+      COMPOSE_FILE: ${{ matrix.files || 'compose.yaml' }}
+      COMPOSE_PROFILES: ${{ matrix.profiles }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: false # else pull requests download new libraries in every run
+      - name: Start the stack
+        run: |
+          cp .env.example .env
+          ./gradlew bootJar drillClasses
+          docker compose up --detach --build
+          test "$(docker wait order-cdc-register-connector-1)" = 0
+      - name: Monitoring works on a new stack without orders
+        if: matrix.profiles == 'observability'
+        run: |
+          group='kafka_consumergroup_members{consumergroup="order-cdc"}'
+          for _ in $(seq 36); do
+            seen=$(curl -fsS --get http://localhost:9090/api/v1/query --data-urlencode "query=$group" |
+              jq '.data.result | length') || seen=0
+            if [ "$seen" -gt 0 ]; then break; fi
+            sleep 5
+          done
+          test "$seen" -gt 0
+          sleep 45 # the rules must have been evaluated with these metrics
+          rule=$(curl -fsS http://localhost:9090/api/v1/rules |
+            jq -c '.data.groups[].rules[] | select(.name == "MonitoringBlind") | {state, health, alerts}')
+          echo "$rule"
+          test "$(jq -r '.state + " " + .health' <<<"$rule")" = "inactive ok"
+      - name: Drills
+        run: ./gradlew drill --args="${{ matrix.drills }}"
+      - name: Lose the slot and delete a published window
+        if: matrix.rebuild
+        run: |
+          connector=http://localhost:8083/connectors/shop-connector
+          curl -fsS -X PUT "$connector/stop"
+          sql() { docker compose exec -T postgres psql -U postgres -d shop -v ON_ERROR_STOP=1 -c "$1"; }
+          for _ in $(seq 30); do
+            if sql "SELECT pg_drop_replication_slot('shop_cdc')"; then break; fi
+            sleep 2
+          done
+          test "$(sql 'SELECT count(*) AS slots FROM pg_replication_slots' | sed -n 3p | tr -d ' ')" = 0
+          # The service cannot hear of these deletes. Only a complete rebuild corrects the totals.
+          sql "DELETE FROM shop.orders WHERE date_bin('5 minutes', paid_at, 'epoch') =
+               (SELECT min(date_bin('5 minutes', paid_at, 'epoch')) FROM shop.orders)"
+      - name: Rebuild
+        if: matrix.rebuild
+        run: scripts/rebuild.sh --yes
+      - name: Totals equal the source after the rebuild
+        if: matrix.rebuild
+        run: ./gradlew drill --args="4"
+      # The slot exists this time, so the script has to drop it. It must also work twice in a row.
+      - name: Rebuild again
+        if: matrix.rebuild
+        run: scripts/rebuild.sh --yes
+      - name: Totals equal the source after the second rebuild
+        if: matrix.rebuild
+        run: ./gradlew drill --args="4"
+      - name: Logs
+        if: ${{ !success() }} # also after the time limit
+        run: |
+          docker compose ps --all
+          docker compose logs --no-color --tail 150 app connect register-connector create-topics

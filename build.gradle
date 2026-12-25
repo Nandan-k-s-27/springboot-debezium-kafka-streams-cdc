@@ -50,6 +50,19 @@ dependencies {
     }
     runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
 
+    // Newer than what our libraries ask for. Remove a line once they ask for this version or later.
+    constraints {
+        implementation('at.yawk.lz4:lz4-java:1.11.4') {
+            because 'kafka-clients brings 1.11.2, which has CVE-2026-106451'
+        }
+        implementation('org.xerial.snappy:snappy-java:1.1.10.12') {
+            because 'kafka-clients brings 1.1.10.7, which has CVE-2026-108106, CVE-2026-93451 and CVE-2026-93452'
+        }
+        implementation('com.google.guava:guava:33.7.2-jre') {
+            because 'the Confluent serdes bring 32.0.1-jre, which has CVE-2026-102554'
+        }
+    }
+
     drillRuntimeOnly 'org.postgresql:postgresql'
 }
 
@@ -79,6 +92,7 @@ testing {
             dependencies {
                 implementation 'org.apache.kafka:kafka-streams-test-utils'
                 implementation libs.archunit
+                implementation sourceSets.drill.output // the drills' own logic has unit tests too
             }
             targets.configureEach {
                 testTask.configure {
@@ -98,7 +112,16 @@ testing {
                 implementation 'org.awaitility:awaitility'
                 runtimeOnly 'org.postgresql:postgresql'
             }
-            targets.configureEach { testTask.configure { shouldRunAfter test } }
+            targets.configureEach {
+                testTask.configure {
+                    shouldRunAfter test
+                    // Read at run time. Undeclared, a change here would leave the test "up to date".
+                    inputs.files('connect', 'db/schema.sql', 'db/segment-totals.sql')
+                        .withPropertyName('pipelineSetup')
+                        .withPathSensitivity(PathSensitivity.RELATIVE)
+                    inputs.property('kafkaImage', providers.environmentVariable('KAFKA_IMAGE').orElse(''))
+                }
+            }
         }
     }
 }

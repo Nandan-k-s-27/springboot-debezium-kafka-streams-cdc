@@ -4,12 +4,15 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: "23 4 * * 1" # weekly, because new CVEs appear without any change here
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # Only pull requests replace an older run. On main each push checks its own changes.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 # Actions are pinned to commits, because a tag can be moved to other code.
@@ -26,12 +29,29 @@ jobs:
           distribution: temurin
           java-version: "25"
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-      - run: ./gradlew spotlessCheck test integrationTest drillClasses bootJar
+        with:
+          cache-read-only: false # else pull requests download new libraries in every run
+      # --continue: one failing suite must not hide the result of the other
+      - run: ./gradlew --continue spotlessCheck test integrationTest drillClasses bootJar
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           load: true
           tags: order-cdc:ci
+      # Built by the integration tests. HIGH is report only, because these libraries come with Kafka and
+      # Confluent's converter, and we wait for their fixes.
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: order-cdc-connect
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: order-cdc-connect
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: order-cdc:ci
@@ -46,7 +66,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0 # the schema check compares with main
+          fetch-depth: 0 # the schema check compares with an older commit
       - name: Alert rules
         run: >
           docker run --rm -v "$PWD/ops:/ops:ro" --entrypoint promtool prom/prometheus:v3.17.0
@@ -56,7 +76,12 @@ jobs:
           cp .env.example .env
           docker compose --profile observability config --quiet
           docker compose -f compose.yaml -f compose.ha.yaml config --quiet
-      - name: Schemas are compatible with main
+      - name: Schemas are compatible with the previous ones
+        env:
+          # A push to main has already moved origin/main, so compare with the commit before it
+          BASE: ${{ github.event_name == 'push' && github.event.before || 'origin/main' }}
         run: |
+          # All zeros: the branch is new and has no commit before
+          if [[ "$BASE" =~ ^0+$ ]]; then BASE=origin/main; fi
           docker compose up --detach --wait schema-registry
-          bash scripts/check-schema-compatibility.sh origin/main
+          bash scripts/check-schema-compatibility.sh "$BASE"

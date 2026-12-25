@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -93,6 +94,11 @@ final class Stack {
             "shop"));
   }
 
+  /** The pgbench process starts some time before its connections, so ask Postgres for those. */
+  boolean loadIsRunning() {
+    return number("SELECT count(*) FROM pg_stat_activity WHERE application_name = 'pgbench'") > 0;
+  }
+
   boolean appIsReady() {
     String port = env.getOrDefault("APP_PORT", "8080");
     try {
@@ -102,14 +108,31 @@ final class Stack {
     }
   }
 
-  /** Postgres knows best: the slot is active while Debezium reads from it. */
-  boolean connectorIsStreaming() {
+  /** The Postgres process that sends the log to Debezium, or 0 if there is none. */
+  long connectorConnection() {
+    return number("SELECT active_pid FROM pg_replication_slots WHERE active");
+  }
+
+  /** True once the first snapshot is complete and its position is stored in Kafka. */
+  boolean connectorPositionIsSaved() {
+    String port = env.getOrDefault("CONNECT_PORT", "8083");
+    try {
+      String offsets =
+          get("http://127.0.0.1:" + port + "/connectors/shop-connector/offsets").body();
+      return offsets.contains("\"lsn\"") && !offsets.contains("\"snapshot_completed\":false");
+    } catch (IOException e) {
+      return false;
+    }
+  }
+
+  /** The number a query returns, or 0 without a row or without an answer. */
+  private long number(String query) {
     try (Connection database = database();
         var statement = database.createStatement();
-        var row = statement.executeQuery("SELECT bool_or(active) FROM pg_replication_slots")) {
-      return row.next() && row.getBoolean(1);
+        var row = statement.executeQuery(query)) {
+      return row.next() ? row.getLong(1) : 0;
     } catch (SQLException e) {
-      return false;
+      return 0;
     }
   }
 
@@ -124,7 +147,7 @@ final class Stack {
     }
   }
 
-  private java.net.http.HttpResponse<String> get(String url) throws IOException {
+  private HttpResponse<String> get(String url) throws IOException {
     try {
       var request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(5)).build();
       return http.send(request, BodyHandlers.ofString());
