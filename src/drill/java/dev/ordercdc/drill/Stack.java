@@ -96,7 +96,7 @@ final class Stack {
 
   /** The pgbench process starts some time before its connections, so ask Postgres for those. */
   boolean loadIsRunning() {
-    return isTrue("SELECT count(*) > 0 FROM pg_stat_activity WHERE application_name = 'pgbench'");
+    return number("SELECT count(*) FROM pg_stat_activity WHERE application_name = 'pgbench'") > 0;
   }
 
   boolean appIsReady() {
@@ -108,18 +108,31 @@ final class Stack {
     }
   }
 
-  /** Postgres knows best: the slot is active while Debezium reads from it. */
-  boolean connectorIsStreaming() {
-    return isTrue("SELECT bool_or(active) FROM pg_replication_slots");
+  /** The Postgres process that sends the log to Debezium, or 0 if there is none. */
+  long connectorConnection() {
+    return number("SELECT active_pid FROM pg_replication_slots WHERE active");
   }
 
-  private boolean isTrue(String query) {
+  /** True once the first snapshot is complete and its position is stored in Kafka. */
+  boolean connectorPositionIsSaved() {
+    String port = env.getOrDefault("CONNECT_PORT", "8083");
+    try {
+      String offsets =
+          get("http://127.0.0.1:" + port + "/connectors/shop-connector/offsets").body();
+      return offsets.contains("\"lsn\"") && !offsets.contains("\"snapshot_completed\":false");
+    } catch (IOException e) {
+      return false;
+    }
+  }
+
+  /** The number a query returns, or 0 without a row or without an answer. */
+  private long number(String query) {
     try (Connection database = database();
         var statement = database.createStatement();
         var row = statement.executeQuery(query)) {
-      return row.next() && row.getBoolean(1);
+      return row.next() ? row.getLong(1) : 0;
     } catch (SQLException e) {
-      return false;
+      return 0;
     }
   }
 

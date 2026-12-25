@@ -60,6 +60,8 @@ public final class DrillRunner {
 
   private void drill(String number) throws Exception {
     waitFor("the service to be ready", stack::appIsReady);
+    // Until then, a killed connector would start with a new snapshot instead of sending again
+    waitFor("the connector to save its position", stack::connectorPositionIsSaved);
     enrichedBefore = enrichedCount();
     deadLettersBefore = deadLetters();
     switch (number) {
@@ -122,19 +124,39 @@ public final class DrillRunner {
 
   private void killConnector() throws Exception {
     long duplicatesBefore = outcome.events().duplicatesIn();
-    Process load = load(Duration.ofSeconds(120));
+    Process load = runningLoad(Duration.ofSeconds(120));
+    int killsUnderLoad = 0;
+    long killed = 0;
     for (int i = 0; i < 3; i++) {
-      waitFor("the connector to stream", stack::connectorIsStreaming);
+      killed = awaitNewConnection(killed);
       // Offsets are saved every 10 s, so some sent changes are not yet marked as sent
       pause(4000, 9000);
       stack.kill("connect");
+      if (stack.loadIsRunning()) {
+        killsUnderLoad++;
+      }
       stack.start("connect");
     }
     finish(load);
-    waitFor("the connector to stream", stack::connectorIsStreaming);
+    awaitNewConnection(killed);
     boolean exact = settledExactly(0);
     long resent = outcome.events().duplicatesIn() - duplicatesBefore;
-    report("2 kill the connector 3 times", exact && resent > 0, resent + " changes sent again");
+    report(
+        "2 kill the connector 3 times",
+        exact && resent > 0,
+        "%d of 3 kills under load, %d changes sent again".formatted(killsUnderLoad, resent));
+  }
+
+  /** For a while after a kill, Postgres still shows the connection of the killed connector. */
+  private long awaitNewConnection(long killed) throws InterruptedException {
+    long[] current = new long[1];
+    waitFor(
+        "the connector to stream",
+        () -> {
+          current[0] = stack.connectorConnection();
+          return current[0] != 0 && current[0] != killed;
+        });
+    return current[0];
   }
 
   /** Publishing must resume while the broker is still down, not only after it returns. */
