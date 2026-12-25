@@ -203,10 +203,10 @@ Drills 3 and 5 need more than the basic stack: see [the runbook](ops/runbook.md#
 
 | Question | Answer |
 |---|---|
-| Totals after 10 kills of the service under load | Equal to SQL. 89,948 changes, none lost or repeated |
-| Totals after 3 kills of the connector under load | Equal to SQL. 3 duplicates came in, none went out |
-| Pause when one of three brokers dies | 19 to 25 seconds, then it continues without the broker |
-| Time to restore lost local state | 6 to 8 seconds, with little state |
+| Totals after 10 kills of the service under load | Equal to SQL. 88,397 changes, none lost or repeated |
+| Totals after 3 kills of the connector under load | Equal to SQL. 22,183 duplicates came in, none went out |
+| Pause when one of three brokers dies | 8 to 25 seconds, then it continues without the broker |
+| Time to restore lost local state | 5 to 8 seconds, with little state |
 
 **Speed**, on one laptop with 8 GB of RAM that ran everything at once, on 23 December 2026:
 

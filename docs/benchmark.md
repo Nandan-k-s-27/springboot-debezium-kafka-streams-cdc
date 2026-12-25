@@ -57,23 +57,23 @@ longer than 10 s, like the second run in the table, from ending in an abort.
 
 ### Repeated on GitHub's machines
 
-On 25 December 2026 (UTC), with the 30 s timeout and the stricter drills, each group of drills on a machine and
-an empty stack of its own ([run](https://github.com/Nandan-k-s-27/springboot-debezium-kafka-streams-cdc/actions/runs/51843829697)).
-Totals equal to SQL and no change missing or repeated, in all of them.
+On 25 December 2026 (UTC), with the 30 s timeout and the corrected drills, each group of drills on a machine and an
+empty stack of its own ([run](https://github.com/Nandan-k-s-27/springboot-debezium-kafka-streams-cdc/actions/runs/51860229654), commit `43aac2b`). Totals equal to SQL and no change missing or
+published twice, in all of them.
 
 | # | Result | Measured |
 |---|---|---|
-| 1 | pass | 89,948 changes, 10 of 10 kills under load. From kill to ready again: median 9.5 s, worst 10.7 s |
-| 2 | pass | 35,743 changes, 3 duplicates on the input, none on the output |
-| 3 | pass | 44,662 changes. Publishing resumed without the broker, longest pause 24.5 s |
+| 1 | pass | 88,397 changes, 10 of 10 kills under load. From kill to ready again: median 6.8 s, worst 7.0 s |
+| 2 | pass | 35,759 changes, 3 of 3 kills under load. **22,183 duplicates on the input, none on the output** |
+| 3 | pass | 44,367 changes. Publishing resumed without the broker, longest pause 8.5 s |
 | 4 | pass | One dead letter, processing continued |
-| 5 | pass | Alert fired with 903 MB left, slot kept |
-| 6 | pass | Ready after 7.8 s |
+| 5 | pass | Alert fired with 904 MB left, slot kept |
+| 6 | pass | Ready after 5.5 s |
 
-The same run rehearsed [`scripts/rebuild.sh`](../scripts/rebuild.sh) after the slot was dropped and orders were
-deleted unseen. The totals were equal to SQL again.
+The same run rehearsed [`scripts/rebuild.sh`](../scripts/rebuild.sh) twice in a row, the first time after the slot
+was dropped and orders were deleted unseen. The totals were equal to SQL each time.
 
-A [second run](https://github.com/Nandan-k-s-27/springboot-debezium-kafka-streams-cdc/actions/runs/51845247625) passed as well, and rebuilt twice in a row. Its longest pause in drill 3 was 19.4 s.
+In earlier runs that day the pause in drill 3 was up to 24.5 s.
 
 Limits of this evidence:
 
@@ -89,8 +89,10 @@ Limits of this evidence:
   fails or when an unexpected dead letter appears.
 - Drill 5 does not test that the connector ignores logical messages. After a restart Debezium skips them anyway
   while it looks for its position. An integration test covers that setting.
-- Drills 1 and 2, with 10 and 3 kills, passed once on the laptop and twice on GitHub's machines. They were not
-  repeated ten times in a row.
+- Drill 2 was corrected during these runs. Before, it could kill a connector that was still starting, because
+  Postgres shows the old connection for a while after a kill. Its earlier runs on GitHub's machines had only 0 to 3
+  duplicates and prove little. The result above is from one run of the corrected drill.
+- No drill was repeated ten times in a row.
 - Drill 5 fills the log with artificial messages instead of waiting an hour.
 - Recovery time was mostly the start of the JVM on a busy laptop, with little state. It grows with the state,
   because after a kill the service reads all of it again from Kafka.

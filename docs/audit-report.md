@@ -1,7 +1,7 @@
 # Audit report, 25 December 2026
 
 A code audit of the service, the connector, the scripts, the drills, CI and the documents. It covers commit
-`8c6b1ae` (before) to `26c4b95` (after), in [pull request 1](https://github.com/Nandan-k-s-27/springboot-debezium-kafka-streams-cdc/pull/1).
+`8c6b1ae` (before) to `43aac2b` (after), in [pull request 1](https://github.com/Nandan-k-s-27/springboot-debezium-kafka-streams-cdc/pull/1).
 
 **How it was done.** Six reviewers read the code. Two validators checked every claim against the source code of
 the libraries. Tests for the findings were committed first and failed on the old code. Then came the fixes, and
@@ -12,18 +12,18 @@ agents. No person has reviewed the changes yet.
 
 **APPROVED WITH RISKS – Remaining documented risks require review**
 
-No critical or high-priority problem was found. Two confirmed bugs, C1 and C4, are still open because their fixes
-need a decision by the owner. See [Remaining risks](#remaining-risks).
+No critical or high-priority problem was found, and no confirmed bug is open. What remains depends on the
+environment or on other projects. See [Remaining risks](#remaining-risks).
 
 ## Executive summary
 
 | Area | Assessment |
 |---|---|
 | Overall health | Good. The core promise, totals equal to SQL and no change lost or repeated, held in all six failure drills |
-| Architecture | Sound. No store, topic or output schema was changed. One weakness: the join of orders and customers depends on the schema id (C1) |
-| Security | The service image has no known HIGH or CRITICAL vulnerability with a fix; it had 7. New customer columns no longer reach Kafka by default. The Connect image still has 47, see below |
+| Architecture | Sound. No store, topic or output schema was changed. The join of orders and customers no longer depends on the schema id (C1) |
+| Security | The service image has no known HIGH or CRITICAL vulnerability with a fix; it had 7. New customer columns no longer reach Kafka by default. The Connect image has 10 HIGH ones instead of 43, and no CRITICAL one instead of 4 |
 | Performance | Not changed and not measured again. No confirmed problem |
-| Testing | 87 test cases against real Postgres, Debezium and Kafka where it matters. The drills and the rebuild now run in CI |
+| Testing | 97 test cases, against real Postgres, Debezium and Kafka where it matters. The drills and the rebuild now run in CI |
 | Operations | This was the weakest part. Two recovery procedures did not work, and several failures raised no alert. Both are corrected |
 
 ## Issue summary
@@ -47,17 +47,17 @@ the auditors agree, but nothing automatic proves it. *Documented* means the beha
 
 | ID | Severity | Problem and impact | Status | Evidence |
 |---|---|---|---|---|
-| C1 | P2 | Any edit of `OrderChange.avsc` changes the hashes the customer join compares. Existing orders then stop following segment changes, and totals go wrong without an error | **Open** | The runbook demands a rebuild after such an edit |
+| C1 | P2 | Any edit of `OrderChange.avsc` changed the hashes the customer join compares. Existing orders then stopped following segment changes, and totals went wrong without an error | Fixed | `AvroSerdesTest`, `OrderEnrichmentTopologyTest`. Stacks with older data need one rebuild |
 | C2 | P2 | Every HTTP 404 from the registry counted as a bad record, so a proxy error could divert good orders to the dead-letter topic | Fixed | `BadRecordHandlerTest` |
 | C3 | P3 | An unreadable internal record was skipped, which left a total wrong for good | Fixed | `BadRecordHandlerTest` |
-| C4 | P3 | A change can get the same id as a snapshot row and is then dropped as a duplicate | **Open** | None |
+| C4 | P3 | A change could get the same id as a snapshot row and was then dropped as a duplicate | Fixed | `OrderEnrichmentTopologyTest`. The published `eventId` of snapshot rows now ends with `:snapshot` |
 | C5 | P3 | A database clock more than 1 h ahead made brokers reject every record: restart loop | Fixed | `OrderEnrichmentTopologyTest` |
 | C6 | P3 | A value that did not fit the schema stopped the service instead of becoming a dead letter | Fixed | `ChangeRowTest`, `OrderEnrichmentTopologyTest` |
 | C7 | P4 | An infinite `created_at` made an order unreadable | Fixed for new databases | Integration test. An existing database needs the SQL in the runbook |
 | C10 | P4 | A kill plus two days of outage can repeat changes on `orders.enriched` | Documented | |
 | C11 | P3 | The rule for consumers could discard the newest change after a snapshot | Documented | |
 | C12 | P4 | Possible limits of memory and threads. Estimates only | No change | |
-| C13 | P3 | No tests for health and metrics, gaps in topology tests | Partly | New tests. The exit after a failure of Kafka Streams still has none |
+| C13 | P3 | No tests for health, metrics and the exit after a failure, gaps in topology tests | Fixed | New tests |
 
 ### Connector and database
 
@@ -92,7 +92,7 @@ the auditors agree, but nothing automatic proves it. *Documented* means the beha
 | C33 | P2 | Drills could pass although their load had failed | Changed | |
 | C34 | P3 | The drills ignored the revision of a total | Fixed | `TotalsTest` |
 | C35 | P3 | A failed drill left a broker or the connector down | Changed | |
-| C38 | P3 | No regular scan, and none of the Connect image | Changed | Weekly. The scan of the Connect image only reports |
+| C38 | P3 | No regular scan, and none of the Connect image | Changed | Weekly. For the Connect image CI fails on CRITICAL and reports HIGH |
 | C40 | P2 | 7 HIGH vulnerabilities in the service image | Fixed | Trivy, 0 left |
 | C41 | P3 | The benchmark claimed more than was measured | Documented | |
 | C42 | P4 | No Alertmanager, and small matters | Partly | The missing Alertmanager is documented |
@@ -104,16 +104,27 @@ the auditors agree, but nothing automatic proves it. *Documented* means the beha
 | A1 | P3 | The new `MonitoringBlind` alert fired on a healthy stack without orders | Fixed | Checked in CI on a new stack |
 | A2 | P3 | `rebuild.sh` said "Done" before the end of the snapshot was saved | Fixed | Tested with artificial replies; the normal case also in CI |
 
-The auditors have not seen the corrections of A1 and A2. For those, the evidence is the CI run.
+The first two auditors have not seen the corrections of A1 and A2. For those, the evidence is the CI run.
+
+### Found while making the project ready for production
+
+| ID | Severity | Problem | Status | Evidence |
+|---|---|---|---|---|
+| F1 | P2 | The service could not log in to a secured Schema Registry | Fixed | `AppPropertiesTest`. Not tried with a real one |
+| F2 | P3 | Drill 2 could kill a connector that was still starting, and then proved little | Fixed | 22,183 duplicates in the corrected drill, 0 to 3 before |
+| F3 | P3 | The Connect image held 13 connectors that nobody uses, with 37 of its 47 vulnerabilities | Fixed | Trivy, 10 left |
+
+**Not independently audited yet:** the fixes of C1, C4, C13 and F1 to F3 (commits `e409c4a` to `43aac2b`). For those,
+the evidence is the tests and drills in CI.
 
 ## Code changes
 
-33 files, 1,536 lines added and 167 removed, without this report. [The pull request](https://github.com/Nandan-k-s-27/springboot-debezium-kafka-streams-cdc/pull/1/files) lists them.
+[The pull request](https://github.com/Nandan-k-s-27/springboot-debezium-kafka-streams-cdc/pull/1/files) lists every file.
 
-- **Service:** `BadRecordHandler`, `ChangeRow`, `SourceTimestampExtractor`.
+- **Service:** `BadRecordHandler`, `ChangeRow`, `AvroSerdes`, `SourceTimestampExtractor`, `AppProperties`.
 - **Dependencies:** none added or removed. `lz4-java`, `snappy-java` and `guava` are raised to versions without the
   known vulnerabilities.
-- **New:** `scripts/rebuild.sh`, `.github/workflows/drills.yml`, four alerts, four test classes.
+- **New:** `scripts/rebuild.sh`, `.github/workflows/drills.yml`, four alerts, seven test classes.
 - **Architecture:** unchanged.
 
 ## Test results
@@ -122,29 +133,27 @@ The auditors have not seen the corrections of A1 and A2. For those, the evidence
 |---|---|---|---|
 | Before, `8c6b1ae` ([run](https://github.com/Nandan-k-s-27/springboot-debezium-kafka-streams-cdc/actions/runs/51836446025)) | 47 | 0 | 0 |
 | New tests on the old code, `400be98` ([run](https://github.com/Nandan-k-s-27/springboot-debezium-kafka-streams-cdc/actions/runs/51841588084)) | 71 | 12 | 0 |
-| After, `26c4b95` ([run](https://github.com/Nandan-k-s-27/springboot-debezium-kafka-streams-cdc/actions/runs/51845247665)) | 87 | 0 | 0 |
+| After the first fixes, `26c4b95` ([run](https://github.com/Nandan-k-s-27/springboot-debezium-kafka-streams-cdc/actions/runs/51845247665)) | 87 | 0 | 0 |
+| Tests for C1 and C4 on the old code, `1778232` ([run](https://github.com/Nandan-k-s-27/springboot-debezium-kafka-streams-cdc/actions/runs/51858525835)) | 89 | 3 | 0 |
+| After, `43aac2b` ([run](https://github.com/Nandan-k-s-27/springboot-debezium-kafka-streams-cdc/actions/runs/51860229648)) | 97 | 0 | 0 |
 
 - **Before**, CI failed all the same, at the security scan.
-- **After**, the job needed a second attempt. In the first one, Maven Central refused a download (HTTP 429) before
-  anything was compiled.
-- **Drills:** all six passed twice ([first](https://github.com/Nandan-k-s-27/springboot-debezium-kafka-streams-cdc/actions/runs/51843829697), [second](https://github.com/Nandan-k-s-27/springboot-debezium-kafka-streams-cdc/actions/runs/51845247625)). Numbers are in [the benchmark](benchmark.md).
+- **Drills:** all six passed on `43aac2b`, and the rebuild twice in a row ([run](https://github.com/Nandan-k-s-27/springboot-debezium-kafka-streams-cdc/actions/runs/51860229654)). Numbers are in
+  [the benchmark](benchmark.md).
+- **Failed runs in between** had three causes: Maven Central refused downloads (HTTP 429), one formatting error, and
+  the flaw in drill 2 (F2).
 - **Coverage** is not measured in this project.
 
 ## Remaining risks
 
-**Needs a decision**
-
-- **C1:** the fix changes the stored hashes once, so every stack that holds data needs a rebuild or a reset.
-- **C4:** the fix changes the published `eventId` of snapshot rows.
-
 **Known and not solved**
 
-- **Connect image:** 47 findings, 43 HIGH and 4 CRITICAL. 37 of them, with all critical ones, are in connectors and
-  libraries this project does not load. The other 10 are in Kafka's own libraries and in the Avro converter. They
-  need new images from Debezium and Confluent.
+- **Connect image:** 10 HIGH findings, in Kafka's own libraries and in the Avro converter. They need new images from
+  Debezium and Confluent.
 - **No Alertmanager:** nobody is notified of an alert.
 - **An empty Schema Registry** is not recognised as an outage (ADR 5).
-- **CI** can fail when Maven Central limits downloads. Pull requests cannot save new libraries to the build cache.
+- **CI** can fail when Maven Central limits downloads. Pull requests now keep what they have downloaded, so it should
+  be rare.
 
 **Not tested**
 
@@ -155,7 +164,7 @@ The auditors have not seen the corrections of A1 and A2. For those, the evidence
 
 **Next steps**
 
-1. Decide on C1 and C4.
-2. Review and merge the pull request.
-3. Existing databases: run the SQL under "Updating an existing database" in the [runbook](../ops/runbook.md).
-4. Before production: connect an Alertmanager, rehearse the rebuild on a copy, and repeat the benchmark.
+1. Review and merge the pull request.
+2. Existing stacks: run the SQL under "Updating an existing database" in the [runbook](../ops/runbook.md), then one
+   rebuild. A demo stack can be emptied instead.
+3. Before production: connect an Alertmanager, rehearse the rebuild on a copy, and repeat the benchmark.
