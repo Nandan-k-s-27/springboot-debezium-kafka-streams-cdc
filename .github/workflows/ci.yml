@@ -36,14 +36,20 @@ jobs:
           context: .
           load: true
           tags: order-cdc:ci
-      # Report only: almost everything in this image comes from Debezium, and we wait for its fixes.
-      # The integration tests have built it.
+      # Built by the integration tests. HIGH is report only, because these libraries come with Kafka and
+      # Confluent's converter, and we wait for their fixes.
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: order-cdc-connect
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "0"
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: order-cdc-connect
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: order-cdc:ci
