@@ -27,6 +27,7 @@ totals still equal a SQL query on the source. CI repeats that proof on a real st
 - [Design decisions](#design-decisions)
 - [Known limits](#known-limits)
 - [Troubleshooting](#troubleshooting)
+- [License](#license)
 
 ## Architecture
 
@@ -323,3 +324,7 @@ in Kafka Connect, business events from an outbox table, and dropping old orders 
 | A download fails with `429 Too Many Requests` | Maven Central limits downloads. Run the command again later |
 
 More in [the runbook](ops/runbook.md).
+
+## License
+
+[Apache License 2.0](LICENSE)
