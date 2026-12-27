@@ -135,7 +135,7 @@ services:
       CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: 1
       CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: 1
       CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: 1
-      # After a crash, at most this much is sent again
+      # After a crash, everything since the last saved position is sent again
       CONNECT_OFFSET_FLUSH_INTERVAL_MS: 10000
       # Lets the connector read its password from a mounted secret
       CONNECT_CONFIG_PROVIDERS: directory

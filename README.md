@@ -48,8 +48,8 @@ flowchart LR
   app -.->|"unreadable records"| DLQ[["order-cdc.dlq"]]
 ```
 
-1. **Capture.** Debezium reads committed changes from the Postgres log. Only the customer columns the service needs
-   leave the database: names and emails never reach Kafka.
+1. **Capture.** Debezium reads committed changes from the Postgres log. It passes on only the customer columns the
+   service needs: names and emails never reach Kafka.
 2. **Remove duplicates.** After a crash Debezium sends some changes again. Each change has an id made from its log
    position, and the service forwards every id once.
 3. **Enrich.** Each change is joined to the customer as known at that moment.
@@ -59,10 +59,10 @@ flowchart LR
 
 | Failure | What happens |
 |---|---|
-| Service or connector killed | It restarts and continues. Nothing is lost or published twice |
+| Service or connector killed | It restarts and continues. Nothing is lost or published twice. The exception is a connector killed during its first snapshot, which needs a [rebuild](ops/runbook.md#rebuild-from-a-new-snapshot) |
 | Unreadable record from Postgres | It goes to `order-cdc.dlq`, and processing continues |
 | Schema Registry down | The service stops and restarts until the registry is back, instead of throwing good records away |
-| Connector down for long | Postgres keeps its log for it, up to 2 GB. An alert fires before that is used up |
+| Connector down for long | Postgres keeps its log for it, up to 2 GB and for at most one day. An alert fires after 2 minutes, another when less than 1 GB is left |
 | Replication slot lost | [`scripts/rebuild.sh`](scripts/rebuild.sh) takes a new snapshot and computes everything again |
 
 What is guaranteed at each step, and what is not: [docs/delivery-guarantees.md](docs/delivery-guarantees.md).
@@ -229,6 +229,8 @@ again. Conditions and limits: [docs/benchmark.md](docs/benchmark.md).
   `order_cdc_totals_published_total`, besides those of Kafka Streams and the JVM.
 - **Alerts:** 10 rules in [`ops/alerts.yml`](ops/alerts.yml), for the replication slot, the connector, the service,
   consumer lag, dead letters, latency and missing metrics.
+- **Update:** before you start a new version on a stack that holds data, read
+  [Updating an existing stack](ops/runbook.md#updating-an-existing-stack).
 - **Failure:** if Kafka Streams fails, the process exits with an error, so that its container is restarted.
 
 ## Before production
@@ -243,7 +245,7 @@ is. The service can be deployed, once the right-hand column is settled.
 | Runs without root rights, in an image without known serious vulnerabilities that have a fix | Secrets from a secret store |
 | Bounded memory, health checks, metrics, alerts, runbook | Kafka Connect's REST API closed to all but operators. It has no login |
 | Tested recovery after a lost replication slot | Size of the slot limit for your log volume and reaction time |
-| Personal data stays in the database | A benchmark with your load, and a rebuild rehearsed on a copy of your data |
+| Names, emails and new customer columns never reach Kafka | A benchmark with your load, and a rebuild rehearsed on a copy of your data |
 
 A plan for Kubernetes is in [ADR 6](docs/adr/0006-running-on-kubernetes.md). It has not been tried.
 

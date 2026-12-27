@@ -91,7 +91,8 @@ Limits of this evidence:
   while it looks for its position. An integration test covers that setting.
 - Drill 2 was corrected during these runs. Before, it could kill a connector that was still starting, because
   Postgres shows the old connection for a while after a kill. Its earlier runs on GitHub's machines had only 0 to 3
-  duplicates and prove little. The result above is from one run of the corrected drill.
+  duplicates and prove little. The corrected drill has passed twice, the second
+  time with 21,822 duplicates on the input and none on the output.
 - No drill was repeated ten times in a row.
 - Drill 5 fills the log with artificial messages instead of waiting an hour.
 - Recovery time was mostly the start of the JVM on a busy laptop, with little state. It grows with the state,

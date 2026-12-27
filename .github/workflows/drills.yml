@@ -12,6 +12,7 @@ on:
       - compose*.yaml
       - connect/**
       - db/**
+      - gradle/**
       - ops/**
       - scripts/**
       - src/drill/**

@@ -14,7 +14,7 @@
     {"name": "amount", "type": {"type": "bytes", "logicalType": "decimal", "precision": 12, "scale": 2}},
     {"name": "createdAt", "type": {"type": "long", "logicalType": "timestamp-micros"}},
     {"name": "paidAt", "type": ["null", {"type": "long", "logicalType": "timestamp-micros"}], "default": null},
-    {"name": "sourceLsn", "type": "long", "doc": "Position in the Postgres log. When upserting, ignore a record with a lower value than the stored one."},
+    {"name": "sourceLsn", "type": "long", "doc": "Position in the Postgres log. When upserting, ignore a record with a lower value than the stored one, unless the stored one is a SNAPSHOT."},
     {"name": "sourceCommittedAt", "type": {"type": "long", "logicalType": "timestamp-millis"}, "doc": "Commit time in Postgres"}
   ]
 }

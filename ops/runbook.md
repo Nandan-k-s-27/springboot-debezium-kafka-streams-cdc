@@ -15,7 +15,8 @@ docker compose run --rm -T --no-deps -e KAFKA_HEAP_OPTS=-Xmx128m \
 ## Replication slot near its limit
 
 The connector is not reading, and Postgres keeps its log for it. At `max_slot_wal_keep_size` (2 GB) Postgres
-gives up the slot to protect its own disk.
+gives up the slot to protect its own disk. **It also gives up a slot that nobody has read for one day**, whatever
+its size (`idle_replication_slot_timeout`).
 
 ```sql
 SELECT slot_name, active, wal_status, pg_size_pretty(safe_wal_size) AS left_before_loss,
@@ -28,6 +29,8 @@ FROM pg_replication_slots;
    `ALTER SYSTEM SET max_slot_wal_keep_size = '10GB'; SELECT pg_reload_conf();`
    The compose file sets this value on the command line, which wins. There, set `MAX_SLOT_WAL_KEEP_SIZE` in
    `.env` and run `docker compose up -d postgres`. A plain restart would keep the old value.
+3. If the connector may stay down for a day, raise `idle_replication_slot_timeout` as well. It is on the same
+   command line in `compose.yaml`.
 
 ## Connector is not running
 
@@ -190,6 +193,8 @@ A stack with data from before 26 December 2026 needs one [rebuild](#rebuild-from
 version of the service. Since then, the join of orders and customers compares event ids instead of whole records.
 Without the rebuild, existing orders do not follow a customer that changes its segment. A demo stack can be
 emptied instead: `docker compose down -v`.
+
+Going back to an older version needs a rebuild as well.
 
 ## Changing the topology
 

@@ -12,15 +12,15 @@ agents. No person has reviewed the changes yet.
 
 **APPROVED WITH RISKS – Remaining documented risks require review**
 
-No critical or high-priority problem was found, and no confirmed bug is open. What remains depends on the
-environment or on other projects. See [Remaining risks](#remaining-risks).
+No critical or high-priority problem was found. One confirmed problem is only partly solved: after a long registry
+outage, the connector needs a manual restart (C22). See [Remaining risks](#remaining-risks).
 
 ## Executive summary
 
 | Area | Assessment |
 |---|---|
 | Overall health | Good. The core promise, totals equal to SQL and no change lost or repeated, held in all six failure drills |
-| Architecture | Sound. No store, topic or output schema was changed. The join of orders and customers no longer depends on the schema id (C1) |
+| Architecture | Sound. No store, topic or field of an output was changed. The `eventId` of snapshot rows was. The join of orders and customers no longer depends on the schema id (C1) |
 | Security | The service image has no known HIGH or CRITICAL vulnerability with a fix; it had 7. New customer columns no longer reach Kafka by default. The Connect image has 10 HIGH ones instead of 43, and no CRITICAL one instead of 4 |
 | Performance | Not changed and not measured again. No confirmed problem |
 | Testing | 97 test cases, against real Postgres, Debezium and Kafka where it matters. The drills and the rebuild now run in CI |
@@ -114,8 +114,9 @@ The first two auditors have not seen the corrections of A1 and A2. For those, th
 | F2 | P3 | Drill 2 could kill a connector that was still starting, and then proved little | Fixed | 22,183 duplicates in the corrected drill, 0 to 3 before |
 | F3 | P3 | The Connect image held 13 connectors that nobody uses, with 37 of its 47 vulnerabilities | Fixed | Trivy, 10 left |
 
-**Not independently audited yet:** the fixes of C1, C4, C13 and F1 to F3 (commits `e409c4a` to `43aac2b`). For those,
-the evidence is the tests and drills in CI.
+A third independent auditor checked C1, C4, C13 and F1 to F3 against the source code of the libraries and confirmed
+them. It also found five wrong or incomplete statements in the documents, for example that a replication slot is
+given up after one day without a reader, whatever its size. All five are corrected.
 
 ## Code changes
 
@@ -150,6 +151,7 @@ the evidence is the tests and drills in CI.
 
 - **Connect image:** 10 HIGH findings, in Kafka's own libraries and in the Avro converter. They need new images from
   Debezium and Confluent.
+- **C22:** after a registry outage of more than about 9 minutes the connector stays `FAILED` until somebody restarts it.
 - **No Alertmanager:** nobody is notified of an alert.
 - **An empty Schema Registry** is not recognised as an outage (ADR 5).
 - **CI** can fail when Maven Central limits downloads. Pull requests now keep what they have downloaded, so it should
@@ -160,6 +162,8 @@ the evidence is the tests and drills in CI.
 - `rebuild.sh` with its questions, with a large database, and after an error halfway on a real stack.
 - The new alerts firing on a real failure, except the one for a slot near its limit.
 - Latency and throughput after the change of the transaction timeout.
+- A login to a real secured Schema Registry.
+- A rebuild from the data of an old version to the new one. The parts are tested, the combination is not.
 - A registry outage longer than the connector's retries, and Kubernetes.
 
 **Next steps**

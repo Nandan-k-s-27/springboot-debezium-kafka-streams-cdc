@@ -19,10 +19,12 @@ the Postgres log, so it has the same id. Ids are kept in a state store for 24 ho
 A row of a snapshot gets `:snapshot` added to its id. It carries the log position at which the snapshot began, and
 the next change of the same order can have that position too. Without the addition that change would be dropped.
 
-Those 24 hours are measured in **commit time in Postgres**, not in wall-clock time. After an outage of three
-days Debezium resends the last changes before the outage, and they lie seconds before the newest change this
-service has seen. The window therefore has to exceed how far Debezium can rewind (normally one offset flush,
-10 seconds), not how long an outage lasts. A resend that is more than 24 hours of commit time old is published
+Those 24 hours are measured in **commit time in Postgres**, not in wall-clock time. After an outage of
+three days (which the slot only survives if its limit of one day is raised) Debezium resends the last changes before
+the outage, and they lie seconds before the newest change this service has seen. The window therefore has to exceed
+how far Debezium can rewind, not how long an outage lasts. That is normally up to 10 seconds, the interval at which
+the position is saved. A connector that is killed again before it has saved one sends its whole backlog again: in
+the drills about 25 seconds of changes per kill. A resend that is more than 24 hours of commit time old is published
 again on `orders.enriched`, with the same `eventId`. The totals stay right, because a resend ends with the latest
 state of the order.
 
