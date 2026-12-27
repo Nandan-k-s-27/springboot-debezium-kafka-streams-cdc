@@ -4,7 +4,7 @@
   "namespace": "dev.ordercdc.avro",
   "doc": "One committed change to shop.orders. Internal: used for state and repartitioning, not published.",
   "fields": [
-    {"name": "eventId", "type": "string", "doc": "table:primary key:log position. A resend carries the same id."},
+    {"name": "eventId", "type": "string", "doc": "table:primary key:log position, with :snapshot added for a SNAPSHOT. A resend carries the same id."},
     {"name": "operation", "type": "string", "doc": "SNAPSHOT, CREATE, UPDATE or DELETE"},
     {"name": "orderId", "type": "long"},
     {"name": "customerId", "type": "long"},

@@ -59,3 +59,100 @@ tests:
             exp_annotations:
               summary: "The service falls behind: 4k changes waiting"
               runbook: ops/runbook.md#consumer-lag-is-growing
+
+  - name: a lost slot has its own alert, because its remaining space is no longer reported
+    interval: 30s
+    input_series:
+      - { series: 'pg_replication_slot_safe_wal_size_bytes{slot_name="shop_cdc", slot_type="logical"}', values: "1e6 1e6 stale" }
+      - { series: 'pg_replication_slot_wal_status{slot_name="shop_cdc", slot_type="logical", wal_status="unreserved"}', values: "1 1 stale" }
+      - { series: 'pg_replication_slot_wal_status{slot_name="shop_cdc", slot_type="logical", wal_status="lost"}', values: "_ _ 1x20" }
+    alert_rule_test:
+      - { alertname: ReplicationSlotLost, eval_time: 30s, exp_alerts: [] }
+      - { alertname: ReplicationSlotNearLimit, eval_time: 5m, exp_alerts: [] }
+      - alertname: ReplicationSlotLost
+        eval_time: 5m
+        exp_alerts:
+          - exp_labels: { severity: critical, slot_name: shop_cdc, slot_type: logical, wal_status: lost }
+            exp_annotations:
+              summary: "Postgres has given up slot shop_cdc. Changes are missing"
+              runbook: ops/runbook.md#rebuild-from-a-new-snapshot
+
+  - name: a connector without heartbeats is blocked
+    interval: 30s
+    input_series:
+      # Three heartbeats per interval for 10 minutes, then none
+      - { series: 'kafka_topic_partition_current_offset{topic="__debezium-heartbeat.cdc", partition="0"}', values: "0+3x20 60x30" }
+    alert_rule_test:
+      - { alertname: ConnectorBlocked, eval_time: 10m, exp_alerts: [] }
+      - { alertname: ConnectorBlocked, eval_time: 18m, exp_alerts: [] }
+      - alertname: ConnectorBlocked
+        eval_time: 21m
+        exp_alerts:
+          - exp_labels: { severity: critical, topic: __debezium-heartbeat.cdc, partition: "0" }
+            exp_annotations:
+              summary: "The connector has sent no heartbeat for 10 minutes"
+              runbook: ops/runbook.md#connector-is-blocked
+
+  - name: three restarts in 15 minutes are a loop, two are not
+    interval: 30s
+    input_series:
+      # A new start time every 5 minutes
+      - { series: 'process_start_time_seconds{job="order-cdc", instance="app:8080"}', values: "100x9 400x9 700x9 1000x30" }
+    alert_rule_test:
+      - { alertname: StreamsRestartLoop, eval_time: 14m, exp_alerts: [] }
+      - alertname: StreamsRestartLoop
+        eval_time: 16m
+        exp_alerts:
+          - exp_labels: { severity: critical, job: order-cdc, instance: "app:8080" }
+            exp_annotations:
+              summary: "The service restarted 3 times in 15 minutes"
+              runbook: ops/runbook.md#kafka-streams-is-not-running
+      - { alertname: StreamsRestartLoop, eval_time: 22m, exp_alerts: [] }
+
+  - name: monitoring that works is not blind, also before the first order, when no lag is reported
+    interval: 30s
+    input_series:
+      - { series: 'up{job="postgres", instance="postgres-exporter:9187"}', values: "1x20" }
+      - { series: 'up{job="kafka", instance="kafka-exporter:9308"}', values: "1x20" }
+      - { series: 'pg_up{job="postgres", instance="postgres-exporter:9187"}', values: "1x20" }
+      - { series: 'pg_replication_slots_active{slot_name="shop_cdc", database="shop"}', values: "1x20" }
+      - { series: 'kafka_consumergroup_members{consumergroup="order-cdc"}', values: "1x20" }
+    alert_rule_test:
+      - { alertname: MonitoringBlind, eval_time: 10m, exp_alerts: [] }
+
+  - name: an exporter that is down takes its metrics with it
+    interval: 30s
+    input_series:
+      - { series: 'up{job="postgres", instance="postgres-exporter:9187"}', values: "1x20" }
+      - { series: 'pg_up{job="postgres", instance="postgres-exporter:9187"}', values: "1x20" }
+      - { series: 'pg_replication_slots_active{slot_name="shop_cdc", database="shop"}', values: "1x20" }
+      - { series: 'up{job="kafka", instance="kafka-exporter:9308"}', values: "1 0x20" }
+      - { series: 'kafka_consumergroup_members{consumergroup="order-cdc"}', values: "1 stale" }
+    alert_rule_test:
+      - { alertname: MonitoringBlind, eval_time: 5m, exp_alerts: [] }
+      - alertname: MonitoringBlind
+        eval_time: 6m
+        exp_alerts:
+          - exp_labels: { severity: critical, job: kafka, instance: "kafka-exporter:9308" }
+            exp_annotations: &blind
+              summary: "Metrics are missing that other alerts need"
+              runbook: ops/runbook.md#monitoring-is-blind
+          - exp_labels: { severity: critical, consumergroup: order-cdc }
+            exp_annotations: *blind
+
+  - name: Postgres that cannot be reached, or has no slot, leaves its exporter up
+    interval: 30s
+    input_series:
+      - { series: 'up{job="postgres", instance="postgres-exporter:9187"}', values: "1x20" }
+      - { series: 'pg_up{job="postgres", instance="postgres-exporter:9187"}', values: "1 0x20" }
+      - { series: 'pg_replication_slots_active{slot_name="shop_cdc", database="shop"}', values: "1 stale" }
+      - { series: 'up{job="kafka", instance="kafka-exporter:9308"}', values: "1x20" }
+      - { series: 'kafka_consumergroup_members{consumergroup="order-cdc"}', values: "1x20" }
+    alert_rule_test:
+      - alertname: MonitoringBlind
+        eval_time: 6m
+        exp_alerts:
+          - exp_labels: { severity: critical, job: postgres, instance: "postgres-exporter:9187" }
+            exp_annotations: *blind
+          - exp_labels: { severity: critical, slot_name: shop_cdc }
+            exp_annotations: *blind

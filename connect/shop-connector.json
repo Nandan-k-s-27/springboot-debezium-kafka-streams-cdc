@@ -12,7 +12,8 @@
   "publication.name": "shop_publication",
   "publication.autocreate.mode": "disabled",
   "table.include.list": "shop.customers,shop.orders",
-  "column.exclude.list": "shop.customers.full_name,shop.customers.email",
+  "column.include.list": "shop\\.orders\\..*,shop\\.customers\\.(id|segment|country|created_at)",
+  "message.prefix.exclude.list": ".*",
   "snapshot.mode": "initial",
   "heartbeat.interval.ms": "10000",
   "poll.interval.ms": "100",
@@ -31,5 +32,6 @@
 
   "key.converter": "org.apache.kafka.connect.storage.StringConverter",
   "value.converter": "io.confluent.connect.avro.AvroConverter",
-  "value.converter.schema.registry.url": "http://schema-registry:8081"
+  "value.converter.schema.registry.url": "http://schema-registry:8081",
+  "value.converter.max.retries": "30"
 }

@@ -22,7 +22,8 @@ CREATE TABLE shop.orders (
                 CHECK (status IN ('NEW', 'PAID', 'SHIPPED', 'DELIVERED', 'CANCELLED')),
     -- numeric accepts NaN, and NaN >= 0 is true in Postgres
     amount      numeric(12, 2) NOT NULL CHECK (amount >= 0 AND amount <> 'NaN'),
-    created_at  timestamptz    NOT NULL DEFAULT now(),
+    -- The service cannot read 'infinity' as a point in time
+    created_at  timestamptz    NOT NULL DEFAULT now() CHECK (isfinite(created_at)),
     paid_at     timestamptz    CHECK (isfinite(paid_at)),
     CHECK (status IN ('NEW', 'CANCELLED') OR paid_at IS NOT NULL)
 );
@@ -37,7 +38,9 @@ CREATE PUBLICATION shop_publication FOR TABLE shop.orders, shop.customers;
 
 CREATE ROLE debezium LOGIN REPLICATION PASSWORD :'debezium_password';
 GRANT USAGE ON SCHEMA shop TO debezium;
-GRANT SELECT ON shop.orders, shop.customers TO debezium;
+GRANT SELECT ON shop.orders TO debezium;
+-- Not the name, the email or any column added later. Same list as in connect/shop-connector.json.
+GRANT SELECT (id, segment, country, created_at) ON shop.customers TO debezium;
 
 -- For the metrics exporter: may read statistics, not the tables.
 CREATE ROLE monitor LOGIN PASSWORD :'monitor_password';

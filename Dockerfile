@@ -6,6 +6,10 @@ RUN java -Djarmode=tools -jar app.jar extract --layers --launcher --destination 
 
 # Not Alpine: RocksDB, the state store, needs glibc
 FROM eclipse-temurin:25-jre-noble
+# The base image lags behind Ubuntu's fixes. These two packages have CVE-2026-150246 in it.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends --only-upgrade login passwd \
+    && rm -rf /var/lib/apt/lists/*
 RUN useradd --system --uid 10001 --no-create-home app \
     && install -d -o app /var/lib/order-cdc
 WORKDIR /app

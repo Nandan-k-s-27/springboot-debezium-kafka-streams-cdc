@@ -4,7 +4,6 @@ import dev.ordercdc.serde.AvroSerdes;
 import dev.ordercdc.topology.OrderEnrichmentTopology;
 import dev.ordercdc.topology.PipelineMetrics;
 import dev.ordercdc.topology.TopologySettings;
-import java.util.Map;
 import org.apache.kafka.streams.StreamsBuilder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Configuration;
@@ -18,7 +17,7 @@ class TopologyConfiguration {
   void buildTopology(StreamsBuilder builder, AppProperties app, PipelineMetrics metrics) {
     OrderEnrichmentTopology.build(
         builder,
-        AvroSerdes.create(Map.of("schema.registry.url", app.schemaRegistryUrl())),
+        AvroSerdes.create(app.registryConfig()),
         new TopologySettings(app.dedupeWindow(), app.windowGrace(), app.idleTimeout()),
         metrics);
   }

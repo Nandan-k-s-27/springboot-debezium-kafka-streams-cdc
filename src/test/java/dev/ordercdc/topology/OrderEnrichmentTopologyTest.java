@@ -1,6 +1,7 @@
 package dev.ordercdc.topology;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 import dev.ordercdc.avro.EnrichedOrder;
 import dev.ordercdc.avro.SegmentTotal;
@@ -39,11 +40,11 @@ class OrderEnrichmentTopologyTest {
   private static final String REGISTRY_SCOPE = "topology-test";
   private static final Map<String, String> REGISTRY =
       Map.of("schema.registry.url", "mock://" + REGISTRY_SCOPE);
-  private static final String DLQ = "order-cdc.dlq";
 
   /** Start of a 5-minute window. */
   private static final Instant TEN = Instant.parse("2026-01-01T10:00:00Z");
 
+  private static final Duration DEDUPE_WINDOW = Duration.ofHours(24);
   private static final Duration GRACE = Duration.ofMinutes(1);
   private static final Duration IDLE = Duration.ofMinutes(5);
   private static final long CLOSING_ORDER = 900;
@@ -69,7 +70,7 @@ class OrderEnrichmentTopologyTest {
     config.put(StreamsConfig.ENSURE_EXPLICIT_INTERNAL_RESOURCE_NAMING_CONFIG, true);
     config.put(
         StreamsConfig.ROCKSDB_CONFIG_SETTER_CLASS_CONFIG, BoundedRocksDbConfig.class.getName());
-    config.put(StreamsConfig.ERRORS_DEAD_LETTER_QUEUE_TOPIC_NAME_CONFIG, DLQ);
+    config.put(StreamsConfig.ERRORS_DEAD_LETTER_QUEUE_TOPIC_NAME_CONFIG, Topics.DEAD_LETTERS);
     config.put(
         StreamsConfig.DESERIALIZATION_EXCEPTION_HANDLER_CLASS_CONFIG, BadRecordHandler.class);
 
@@ -91,7 +92,8 @@ class OrderEnrichmentTopologyTest {
     enriched = output(Topics.ENRICHED_ORDERS, serdes.enrichedOrder().deserializer());
     totals = output(Topics.SEGMENT_TOTALS, serdes.segmentTotal().deserializer());
     deadLetters =
-        driver.createOutputTopic(DLQ, new ByteArrayDeserializer(), new ByteArrayDeserializer());
+        driver.createOutputTopic(
+            Topics.DEAD_LETTERS, new ByteArrayDeserializer(), new ByteArrayDeserializer());
   }
 
   @AfterEach
@@ -138,6 +140,57 @@ class OrderEnrichmentTopologyTest {
 
       closeWindows();
       assertThat(latestTotals()).containsExactlyEntriesOf(Map.of(RETAIL_AT_TEN, "1 x 10.00"));
+    }
+
+    /**
+     * Ids are forgotten after the dedupe window, measured in commit time. An older resend is
+     * published again. The totals stay right, because a resend ends with the latest state.
+     */
+    @Test
+    void resendOlderThanTheDedupeWindowIsPublishedAgainButNotCountedTwice() {
+      customer("c", 7, "RETAIL", TEN);
+      GenericRecord created = DebeziumRows.order("c", 1, 7, "NEW", "10.00", null, 500, TEN);
+      GenericRecord paid = DebeziumRows.order("u", 1, 7, "PAID", "10.00", TEN, 501, TEN);
+      Instant afterTheWindow = TEN.plus(DEDUPE_WINDOW).plusSeconds(1);
+
+      sendOrder(created);
+      sendOrder(paid);
+      sendOrder(
+          DebeziumRows.order("c", 2, 7, "NEW", "1.00", null, 600, afterTheWindow), afterTheWindow);
+      assertThat(enriched.readValuesToList()).hasSize(3);
+
+      sendOrder(created);
+      sendOrder(paid);
+      assertThat(enriched.readValuesToList())
+          .extracting(EnrichedOrder::getEventId)
+          .containsExactly("shop.orders:1:500", "shop.orders:1:501");
+
+      closeWindows();
+      assertThat(latestTotals()).containsExactlyEntriesOf(Map.of(RETAIL_AT_TEN, "1 x 10.00"));
+    }
+
+    /** A snapshot carries the current log position, which the next change can have as well. */
+    @Test
+    void changeAtTheLogPositionOfASnapshotRowIsKept() {
+      customer("c", 7, "RETAIL", TEN);
+      sendOrder(DebeziumRows.order("r", 1, 7, "NEW", "10.00", null, 500, TEN));
+      sendOrder(DebeziumRows.order("u", 1, 7, "PAID", "10.00", TEN, 500, TEN));
+
+      assertThat(enriched.readValuesToList())
+          .extracting(EnrichedOrder::getOperation)
+          .containsExactly("SNAPSHOT", "UPDATE");
+      closeWindows();
+      assertThat(latestTotals()).containsExactlyEntriesOf(Map.of(RETAIL_AT_TEN, "1 x 10.00"));
+    }
+
+    @Test
+    void commitTimeFarAheadOfKafkaIsNotUsedAsEventTime() {
+      order("c", 1, 7, "NEW", "10.00", null, TEN.plus(Duration.ofHours(2)));
+      order("c", 2, 7, "NEW", "10.00", null, TEN);
+
+      assertThat(enriched.readRecordsToList())
+          .hasSize(2)
+          .allSatisfy(record -> assertThat(record.getRecordTime()).isEqualTo(TEN));
     }
 
     @Test
@@ -341,6 +394,66 @@ class OrderEnrichmentTopologyTest {
           .containsEntry("PREMIUM@2026-01-01T10:00:00Z", "1 x 10.00");
     }
 
+    /**
+     * The join compares hashes of the stored order. Hashed as Avro, the order would register its
+     * schema for the join's own topic, and an edited schema would break the join.
+     */
+    @Test
+    void joinDoesNotDependOnTheSchemaOfTheStoredOrder() throws Exception {
+      paidOrder(1, "10.00", TEN);
+      closeWindows();
+      assertThat(latestTotals()).containsExactlyEntriesOf(Map.of(RETAIL_AT_TEN, "1 x 10.00"));
+
+      assertThat(MockSchemaRegistry.getClientForScope(REGISTRY_SCOPE).getAllSubjects())
+          .isNotEmpty()
+          .noneMatch(subject -> subject.contains("subscription-registration"));
+    }
+
+    @Test
+    void orderThatMovesToAnotherCustomerMovesToThatSegment() {
+      customer("c", 8, "PREMIUM", TEN);
+      paidOrder(1, "10.00", TEN);
+      closeWindows();
+      assertThat(latestTotals()).containsExactlyEntriesOf(Map.of(RETAIL_AT_TEN, "1 x 10.00"));
+
+      order("u", 1, 8, "PAID", "10.00", TEN, TEN);
+      checkForClosedWindows();
+
+      assertThat(latestTotals())
+          .containsOnly(
+              Map.entry(RETAIL_AT_TEN, "0 x 0.00"),
+              Map.entry("PREMIUM@2026-01-01T10:00:00Z", "1 x 10.00"));
+    }
+
+    @Test
+    void changedPaymentTimeMovesTheSaleToAnotherWindow() {
+      paidOrder(1, "10.00", TEN);
+      closeWindows();
+      assertThat(latestTotals()).containsExactlyEntriesOf(Map.of(RETAIL_AT_TEN, "1 x 10.00"));
+
+      order("u", 1, 7, "PAID", "10.00", TEN.plus(Duration.ofMinutes(5)), TEN);
+      checkForClosedWindows();
+
+      assertThat(latestTotals())
+          .containsOnly(
+              Map.entry(RETAIL_AT_TEN, "0 x 0.00"),
+              Map.entry("RETAIL@2026-01-01T10:05:00Z", "1 x 10.00"));
+    }
+
+    @Test
+    void cancelledOrderThatIsPaidAgainCountsAgain() {
+      paidOrder(1, "10.00", TEN);
+      closeWindows();
+      order("u", 1, 7, "CANCELLED", "10.00", TEN, TEN);
+      checkForClosedWindows();
+      order("u", 1, 7, "PAID", "10.00", TEN, TEN);
+      checkForClosedWindows();
+
+      assertThat(totals.readValuesToList())
+          .extracting(SegmentTotal::getRevision, SegmentTotal::getOrderCount)
+          .containsExactly(tuple(1, 1L), tuple(2, 0L), tuple(3, 1L));
+    }
+
     @Test
     void newSnapshotDoesNotCountOrdersAgain() {
       paidOrder(1, "10.00", TEN);
@@ -391,6 +504,15 @@ class OrderEnrichmentTopologyTest {
     }
 
     @Test
+    void timestampThatDoesNotFitOurSchemaGoesToTheDeadLetterTopic() {
+      order("c", 1, 7, "PAID", "10.00", Instant.parse("+294260-01-01T00:00:00Z"), TEN);
+      order("c", 2, 7, "NEW", "10.00", null, TEN);
+
+      assertThat(deadLetters.readRecordsToList()).hasSize(1);
+      assertThat(enriched.readValuesToList()).hasSize(1);
+    }
+
+    @Test
     void unknownSchemaIdGoesToTheDeadLetterTopic() {
       orders.pipeInput("1", new byte[] {0, 0, 0, 99, 99, 1, 2, 3});
 
@@ -418,7 +540,7 @@ class OrderEnrichmentTopologyTest {
     OrderEnrichmentTopology.build(
         builder,
         AvroSerdes.create(REGISTRY),
-        new TopologySettings(Duration.ofHours(24), GRACE, IDLE),
+        new TopologySettings(DEDUPE_WINDOW, GRACE, IDLE),
         PipelineMetrics.NONE);
     return builder.build();
   }
@@ -448,7 +570,11 @@ class OrderEnrichmentTopologyTest {
   }
 
   private void sendOrder(GenericRecord row) {
-    orders.pipeInput(row.get("id").toString(), avro.serialize(Topics.ORDERS, row));
+    sendOrder(row, TEN);
+  }
+
+  private void sendOrder(GenericRecord row, Instant sentAt) {
+    orders.pipeInput(row.get("id").toString(), avro.serialize(Topics.ORDERS, row), sentAt);
   }
 
   /**
